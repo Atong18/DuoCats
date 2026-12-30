@@ -18,6 +18,7 @@ use windows::{
     core::{w, BOOL},
     Win32::{
         Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
         Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST},
         System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE},
         UI::{
@@ -32,6 +33,7 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static SOLID: AtomicBool = AtomicBool::new(false);
 static OWN: Mutex<Option<Cat>> = Mutex::new(None);
 static EATEN: AtomicBool = AtomicBool::new(false);
+static LEFT: AtomicBool = AtomicBool::new(false);
 static MODE: AtomicU8 = AtomicU8::new(0);
 static LOOK_NOW: AtomicBool = AtomicBool::new(false);
 static HEARD_AT: AtomicU32 = AtomicU32::new(0);
@@ -177,7 +179,11 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
             }
             WM_RBUTTONUP if EATEN.swap(false, Relaxed) => return LRESULT(1),
-            WM_LBUTTONDOWN if !solid => post("b0"),
+            WM_LBUTTONDOWN if !solid => {
+                post("b0");
+                LEFT.store(true, Relaxed);
+            }
+            WM_LBUTTONUP if LEFT.swap(false, Relaxed) => post("u0"),
             WM_MOUSEWHEEL if !solid => post(format!("w{}", (e.mouseData >> 16) as i16)),
             _ => {}
         }
@@ -273,15 +279,45 @@ fn last_input() -> u32 {
     }
     i.dwTime
 }
+/// The window under a held left button. Only its frame rectangle is read, never its title or contents.
+struct Grip {
+    window: HWND,
+    at: RECT,
+}
+impl Grip {
+    fn under(p: POINT) -> Option<Self> {
+        let window = unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) };
+        if window.is_invalid() || window == hwnd() {
+            return None;
+        }
+        Self::frame(window).map(|at| Self { window, at })
+    }
+    fn frame(window: HWND) -> Option<RECT> {
+        let mut r = RECT::default();
+        unsafe { DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut r).cast(), size_of::<RECT>() as u32) }.ok().map(|_| r)
+    }
+    fn moved(&mut self) -> Option<RECT> {
+        let r = Self::frame(self.window).filter(|r| *r != self.at)?;
+        self.at = r;
+        Some(r)
+    }
+}
 fn watch(news: Receiver<String>) {
     let (mut at, mut moved, mut checked, mut gone) = (POINT::default(), Instant::now(), Instant::now(), false);
     let mut r = lies();
     let mut strayed: Option<Instant> = None;
     let (mut under, mut lifted) = (None, Instant::now());
+    let (mut grip, mut gripped): (Option<Grip>, bool) = (None, false);
+    let mut up = 0;
     loop {
         thread::sleep(Duration::from_millis(if moved.elapsed().as_secs() > 4 { 16 } else { 8 }));
         while let Ok(m) = news.try_recv() {
             tell(m);
+        }
+        let down = [VK_LBUTTON, VK_RBUTTON].iter().any(|b| unsafe { GetAsyncKeyState(b.0 as i32) } < 0);
+        up = if LEFT.load(Relaxed) && !down { up + 1 } else { 0 };
+        if up > 5 && LEFT.swap(false, Relaxed) {
+            tell("u0");
         }
         let mut p = POINT::default();
         let seen = unsafe { GetCursorPos(&mut p) }.is_ok();
@@ -289,6 +325,13 @@ fn watch(news: Receiver<String>) {
             at = p;
             moved = Instant::now();
             tell(format!("c{} {}", p.x - r.left, p.y - r.top));
+        }
+        if LEFT.load(Relaxed) != gripped {
+            gripped = !gripped;
+            grip = if gripped && seen { Grip::under(p) } else { None };
+        }
+        if let Some(q) = grip.as_mut().and_then(Grip::moved) {
+            tell(format!("f{} {} {} {}", q.left - r.left, q.top - r.top, q.right - r.left, q.bottom - r.top));
         }
         let there = p.x < r.left || p.x >= r.right || p.y < r.top || p.y >= r.bottom;
         if there && ROAM.load(Relaxed) && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } >= 0 {
@@ -472,18 +515,41 @@ pub fn start(app: &AppHandle, window: &WebviewWindow, aside: bool) -> tauri::Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Foundation::COLORREF;
 
-    fn window(ex: WINDOW_EX_STYLE) -> HWND {
+    const FELT: WINDOW_STYLE = WINDOW_STYLE(0x100);
+
+    fn window(ex: WINDOW_EX_STYLE, x: i32) -> HWND {
         unsafe {
-            let h = CreateWindowExW(ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), w!("duo-cats test"), WS_POPUP, -9000, -9000, 8, 8, None, None, None, None).unwrap();
+            let h = CreateWindowExW(ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), w!("duo-cats test"), WS_POPUP | FELT, x, -9000, 8, 8, None, None, None, None).unwrap();
             let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
             h
         }
     }
 
     #[test]
+    fn notices_a_window_being_moved_through_ours() {
+        let (ours, other) = (window(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT, -9500), window(WINDOW_EX_STYLE(0), -9500));
+        unsafe {
+            let _ = SetLayeredWindowAttributes(ours, COLORREF(0), 255, LWA_ALPHA);
+            let mut g = Grip::under(POINT { x: -9496, y: -8996 }).expect("a window there");
+            assert_eq!(g.window, other);
+            assert!(g.moved().is_none());
+            let was = g.at;
+            let _ = SetWindowPos(other, None, -9470, -8988, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let now = g.moved().expect("it has moved");
+            let real = |v: i32| v * (was.right - was.left) / 8;
+            assert_eq!([now.left - was.left, now.top - was.top, now.right - was.right, now.bottom - was.bottom], [real(30), real(12), real(30), real(12)]);
+            assert!(g.moved().is_none());
+            let _ = DestroyWindow(ours);
+            let _ = DestroyWindow(other);
+            assert!(g.moved().is_none());
+        }
+    }
+
+    #[test]
     fn comes_back_up_after_being_pushed_below() {
-        let (ours, other) = (window(WS_EX_TOPMOST), window(WINDOW_EX_STYLE(0)));
+        let (ours, other) = (window(WS_EX_TOPMOST, -9000), window(WINDOW_EX_STYLE(0), -9000));
         raise(ours);
         assert!(sunk(ours).is_none());
         unsafe {

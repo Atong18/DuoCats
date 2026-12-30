@@ -54,6 +54,8 @@ The Windows desktop app registers lightweight input hooks solely for local UX be
 
 - **Hotkey detection:** Detects `3× Right Alt` within a short window to cycle between **Stay**, **Work**, and **Hide** modes.
 - **Typing cadence detection (Work mode):** Observes only *timestamps* of key activity so the cat steps aside while you are actively typing. Virtual key values are never logged, buffered, stored, or sent over the network.
+- **Mouse buttons & wheel:** Observes left-button press/release, right-button press, and wheel steps so the cat can tap, push while the left button is held, or climb. Clicks still reach the program underneath, except a right-click on your own cat, which opens its menu.
+- **Window being dragged:** While the left button is held, the app reads the frame rectangle of the window under it, so the cat can push at its edge. It never reads the title, contents, or owning program, does not keep the rectangle, and does not send it: your partner's app only learns that the cat is pushing and where the cat is.
 - **Click-through hit testing:** Checks cursor coordinates against the rendered cat bounds and open menus to toggle `WS_EX_TRANSPARENT`.
 
 ### Intentionally Excluded Capabilities

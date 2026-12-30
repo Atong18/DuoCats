@@ -65,6 +65,15 @@
     flx: 7.5, fly: 24, flz: 43, frx: -7.5, fry: 24, frz: 43,
     tailLift: 1, tailCurl: 0.5, earPitch: 0.06,
   };
+  // Both paws flat against something that has to move: arms straight, the whole body one slant from the hind feet up.
+  const SHOVE = {
+    ...STAND,
+    pelY: 24, pelZ: -17, pelR: 14, cheY: 40, cheZ: 4, cheR: 13.8,
+    headY: 63, headZ: 6, headPitch: 0.12,
+    flx: 8.5, fly: 41, flz: 45, frx: -8.5, fry: 36, frz: 45,
+    blx: 10.5, blz: -30, brx: -10.5, brz: -19,
+    tailLift: 1.05, tailCurl: 0.45, earPitch: 0.3, earSplay: 0.1,
+  };
   // Curled into a ball, for rolling.
   const TUCK = {
     ...STAND,
@@ -445,5 +454,5 @@
     p.tailLift += out * 0.4 - up * 0.6;
   }
 
-  window.CatPose = { STAND, SIT, LIE, ARCH, STALK, LOAF, PUDDLE, STRETCH, BUILD, TUG, PLOP, PUSH, TUCK, REAR, LIMP, DIG, WIND, HEAVE, STUMBLE, DRAG, FLY, SPLAT, BOTH, applyBoth, PAW, FEET, SIN_E, COS_E, blend, mirror, solve, applyGait, applyPaw, turn, mix, clamp, smooth };
+  window.CatPose = { STAND, SIT, LIE, ARCH, STALK, LOAF, PUDDLE, STRETCH, BUILD, TUG, PLOP, PUSH, SHOVE, TUCK, REAR, LIMP, DIG, WIND, HEAVE, STUMBLE, DRAG, FLY, SPLAT, BOTH, applyBoth, PAW, FEET, SIN_E, COS_E, blend, mirror, solve, applyGait, applyPaw, turn, mix, clamp, smooth };
 })();

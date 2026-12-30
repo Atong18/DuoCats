@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const { STAND, SIT, LIE, LOAF, STRETCH, TUG, PLOP, LIMP, PUSH, TUCK, REAR, DIG, WIND, HEAVE, STUMBLE, DRAG, FLY, SPLAT, STALK, PAW, BOTH, SIN_E, COS_E, blend, mirror, applyGait, applyPaw, applyBoth, mix, clamp, smooth } = window.CatPose;
+  const { STAND, SIT, LIE, LOAF, STRETCH, TUG, PLOP, LIMP, PUSH, SHOVE, TUCK, REAR, DIG, WIND, HEAVE, STUMBLE, DRAG, FLY, SPLAT, STALK, PAW, BOTH, SIN_E, COS_E, blend, mirror, applyGait, applyPaw, applyBoth, mix, clamp, smooth } = window.CatPose;
   const { sin, cos, PI, atan2, exp, hypot, abs, max, min, sign } = Math;
 
   // lag: how far behind its goal it runs, s. tight: the goal is a mouse, so it keeps up with that however fast it goes;
@@ -13,6 +13,7 @@
   const REACH = 42; // the pointer sits this far in front of the body's centre
   const BALL = 14;  // radius of the paper ball
   const PUSH_REACH = 43 + 4 + BALL * 0.7; // body to ball while the paws rest on its back
+  const WALL = { far: 49, high: 37 }; // where its paws are when it pushes something: before the body's centre, above the floor
   const PART = {};
   for (const k in STAND) PART[k] = /^tail/.test(k) ? 'tail' : /^(head|ear)/.test(k) ? 'head' : /^(pel|bl|br)/.test(k) ? 'rear' : /^(che|fl|fr)/.test(k) ? 'front' : 'root';
   // How each body part springs: [stiffness, damping].
@@ -116,7 +117,7 @@
     const look = { yaw: 0, pitch: 0, show: 0 }, eyes = { x: 0, y: 0, k: 0 }; // eyes: on what tune.watch tells, { x, y } from the head, y down
     const zero = () => ({ x: 0, v: 0 });
     const sit = partSprings(), lie = partSprings(), lean = zero(), tail = zero(), jigX = zero(), jigY = zero(), low = zero(), tug = zero();
-    const tuck = zero(), rear = zero(), holding = zero(), bonk = zero(), prowl = zero();
+    const tuck = zero(), rear = zero(), holding = zero(), shoving = zero(), bonk = zero(), prowl = zero();
     const on = { dig: 0, wind: 0, drag: 0 };
     const shake = shakeDetector(), kick = { x: 0, z: 0 };
     const joints = {};
@@ -187,7 +188,8 @@
       if (px > 0) { climbUntil = 0; rollUntil = clock + 0.2; rollRate = clamp(rollRate + push * 4, 10, 21); }
       else { rollUntil = 0; climbUntil = clock + 0.55; climbRate = clamp(climbRate + push * 3, 9, 20); }
     }
-    const hold = (on) => { held = on; if (on) { act = null; idle = 0; } };
+    // on: true: a ball that hangs from the mouse; 'push': both paws against whatever the mouse is moving.
+    const hold = (on) => { held = on; if (on) { act = null; idle = 0; } if (on === 'push') { paw = null; queue = []; rollUntil = climbUntil = 0; } };
     // Bumped by the other cat: a shove in stage px/s and a flinch of 0..1.
     function bump(vx, vy, hard) { kick.x += vx / T.scale; kick.z += vy / T.scale / SIN_E; bonk.v += hard * 13; if (hard > 0.3) idle = 0; }
     // While braced the body goes where the rope lets it: { x, y, yaw, slip, scrub, wind, tired }, the last four 0..1.
@@ -225,8 +227,8 @@
       if (doing === 'purr' && act && at > 0.15 && hypot(ptr.x - act.x, ptr.y - act.y) > 130 * S) act = null;
 
       // --- The pointer, measured on the floor from the body.
-      const reachNow = held ? PUSH_REACH : REACH;
-      const gx = (ptr.x - body.x) / S, gz = ((held ? ptr.y + BALL * COS_E * S : ptr.y) - body.y) / S / SIN_E, dist = hypot(gx, gz);
+      const shoves = held === 'push', reachNow = shoves ? WALL.far : held ? PUSH_REACH : REACH;
+      const gx = (ptr.x - body.x) / S, gz = ((held ? ptr.y + (shoves ? WALL.high : BALL) * COS_E * S : ptr.y) - body.y) / S / SIN_E, dist = hypot(gx, gz);
       let k = ease(dt, 0.03);
       pv.x += ((ptr.x - pv.px) / S / dt - pv.x) * k;
       pv.z += ((ptr.y - pv.py) / S / SIN_E / dt - pv.z) * k;
@@ -269,7 +271,7 @@
         if (!turnSide) turnSide = off > 0 ? 1 : -1;
         if (off * turnSide < 0) off += 2 * PI * turnSide;
       } else if (abs(off) < 1.6) turnSide = 0;
-      swift.on = T.tight && chasing && !settle && !held && !waiting && !led ? max(smooth(260, 1000, pull * S), swift.on * exp(-dt / 0.045)) : 0; // lets go gradually, so that it stops with the mouse
+      swift.on = T.tight && chasing && !settle && (!held || shoves) && !waiting && !led ? max(smooth(260, 1000, pull * S), swift.on * exp(-dt / 0.045)) : 0; // lets go gradually, so that it stops with the mouse
       stiff += 14 * swift.on;
       const offWas = off, n = Math.ceil(dt / 0.006), most = 21 + 19 * swift.on;
       if (!led) { glide = null; turned = 1; }
@@ -404,9 +406,28 @@
       if (low.x > 0.6) p.pelX += sin(clock * 42) * 0.35;
 
       // --- Pushing the paper ball along.
-      spring(holding, held ? 1 : 0, held ? 20 : 15, 0.8, dt);
+      const hugs = held && held !== 'push';
+      spring(holding, hugs ? 1 : 0, hugs ? 20 : 15, 0.8, dt);
       p = blend(p, PUSH, clamp(holding.x, 0, 1.06));
       if (holding.x > 0.1) { const pat = sin(phase * 2 * PI) * 2.2 * amount * holding.x; p.fly += pat; p.fry -= pat; }
+
+      // --- Pushing with both paws. The paws stay where they are; what works are the shoulders and the hind legs.
+      let squint = 0;
+      spring(shoving, held === 'push' ? 1 : 0, held === 'push' ? 21 : 14, 0.78, dt);
+      if (shoving.x > 0.002) {
+        const w = clamp(shoving.x, 0, 1.05), go = clamp(amount, 0, 1), still = 1 - go, heave = sin(clock * 4.4) ** 3, tread = sin(phase * 2 * PI);
+        const q = { ...SHOVE };
+        // It does not move: heaves against it, sinks back for a breath, takes a fresh hold with one hind foot.
+        q.cheZ += (2.2 * heave + 0.8) * still; q.pelZ += 2.6 * heave * still; q.pelY += 1.6 * heave * still; q.headZ += 1.6 * heave * still; q.headY -= 1.4 * heave * still; q.headPitch += 0.07 * heave * still; q.pelX += sin(clock * 31) * 0.5 * max(0, heave) * still;
+        q.brz += 5 * max(0, -heave) * still; q.bry += 4 * max(0, -sin(clock * 2.2)) * max(0, -heave) * still;
+        // It moves: down behind the paws, one shoulder after the other.
+        q.cheY -= 1.5 * go; q.cheZ += 2 * go; q.headY -= 3 * go; q.headZ += 2.5 * go; q.headPitch += 0.08 * go; q.pelY -= 1.5 * go;
+        q.cheX += 1.6 * tread * go; q.headX += 1.2 * tread * go; q.headRoll += 0.05 * tread * go; q.fly += 1.2 * tread * go; q.fry -= 1.2 * tread * go;
+        q.tailTip += 0.4 * sin(clock * 6.3);
+        p = blend(p, q, w);
+        p.wide = max(p.wide || 0, 0.35 * w);
+        squint = 0.6 * max(0, heave) * still * w;
+      }
 
       // --- Roll: curl up, turn about the ball's centre, always finish the last turn.
       if (clock < rollUntil) spring(tuck, 1, 26, 0.9, dt);
@@ -536,6 +557,7 @@
       life.blink = max(0, life.blink - dt);
       p.eye = min(life.blink ? abs(life.blink / 0.085 - 1) : 1, awake) * mix(1, 0.72, smooth(0.2, 0.9, lie.x));
       if (low.x > 0.7) p.eye = min(p.eye, 1 - smooth(0.7, 0.95, low.x));
+      if (squint) p.eye = min(p.eye, 1 - squint);
       if (brace && (on.dig > 0.6 || on.drag > 0.5 || heaveT < 0.35)) p.eye = min(p.eye, 0.12); // screws its eyes shut
 
       if (life.slow > 0) { // a long, trusting blink
@@ -785,7 +807,7 @@
         const [omega, zeta] = JOINT[PART[key]];
         p[key] = spring(j, p[key], foot ? (paw || held ? 95 : 60) : omega * (paw || rolling ? 2 : 1), foot ? 1 : zeta, dt);
       }
-      if (amount > 0.002 && free > 0.02) applyGait(p, { phase, run, amount: amount * free * grip, reach: reach * grip, dir, duty, fast, front: 1 - clamp(holding.x, 0, 1) });
+      if (amount > 0.002 && free > 0.02) applyGait(p, { phase, run, amount: amount * free * grip, reach: reach * grip, dir, duty, fast, front: 1 - clamp(max(holding.x, shoving.x), 0, 1) });
       if (rollAngle) p.pitch += rollAngle;
 
       return { air, x: body.x, y: body.y, yaw: yaw + turnBy, pose: p, side, fx, act: doing, sleep: closed, lie: lie.x, sit: sit.x };
@@ -796,5 +818,5 @@
       press(on) { pressed = on; if (on) { act = null; paw = null; queue = []; rollUntil = climbUntil = 0; } }, get speed() { return hypot(bv.x, bv.z) * T.scale; }, get act() { return act && act.name; }, aim, pounce };
   }
 
-  window.CatMotion = { create, REACH, keys, EASE, CROUCH };
+  window.CatMotion = { create, REACH, WALL, keys, EASE, CROUCH };
 })();

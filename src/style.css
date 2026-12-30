@@ -18,6 +18,7 @@ button { cursor: pointer; }
 .note { position: fixed; left: 7vw; top: 8vh; width: min(440px, 86vw); height: min(290px, 42vh); display: flex; flex-direction: column; background: #fff; border-radius: 12px; box-shadow: var(--lift); overflow: hidden; }
 .note header { display: flex; align-items: center; gap: 14px; padding: 11px 16px 9px 18px; font-size: 13px; color: #1c211db3; }
 .note header span { flex: 1; }
+.note header { cursor: grab; touch-action: none; }
 .note header i { width: 9px; height: 9px; border-radius: 2px; border: 1.4px solid #1c211d66; }
 .note header i:first-of-type { height: 0; border-width: 0 0 1.4px; border-radius: 0; }
 .note header i:last-of-type { border: 0; background: linear-gradient(45deg, #0000 43%, #1c211d80 43% 57%, #0000 57%), linear-gradient(-45deg, #0000 43%, #1c211d80 43% 57%, #0000 57%); }

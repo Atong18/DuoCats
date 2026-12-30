@@ -4,6 +4,16 @@ All notable changes to **DuoCats Core Edition** will be documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added - 2026-12-30 08:54:34 UTC
+- **Hold & drag to push** (`src/push.js`, `src/main.js`, `src/cat-motion.js`, `src/cat-pose.js`): while a window is dragged with the left button, the cat runs behind it, puts both paws on the edge, and pushes along; when the window turns back, it runs round to the other side. While anything else is dragged, it pushes at the cursor. Held without moving, it heaves against it. The other cat is shoved along when it is in the way. A plain click still taps.
+- Desktop host (`app/src/desk.rs`) reports the release of the left button and, while it is held, the frame rectangle of the window under it (never its title or contents; the rectangle stays on this computer). Adds the `Win32_Graphics_Dwm` feature of the `windows` crate.
+- The note window in the web sandbox can be moved by its header.
+- New peer action `push` (begins / ends), validated like all others. Earlier `0.1.0` builds ignore it and stay compatible.
+
+**Why:** holding the left button used to do nothing beyond the first tap. An earlier, unreleased attempt rolled a ball of thread out of nowhere; what was wanted is the pushing itself, so the ball is gone.
+
 ## [0.1.0] - 2026-12-30
 
 Initial open-source release of **DuoCats Core Edition**.

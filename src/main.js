@@ -250,6 +250,8 @@
       peerMode = 'stay';
       peerGirth = 1;
       nuzzleEnd();
+      letUp();
+      pushes[0] = pushes[1] = 0;
       cloths.forEach((o) => { if (o.on >= 0) uncover(o.on); });
       const mineAt = { ...input[me] };
       me = m.slot === 1 ? 1 : 0;
@@ -359,7 +361,8 @@
     } else if (m.t === 'look') {
       if (L.has(m.id)) { set.theirs = m.id; keep(); dress(); }
     } else if (m.t === 'act') {
-      if (ACTS_ALLOW.has(m.name)) {
+      if (m.name === 'push') pushes[you()] = m.arg && m.arg.on === 1 ? clock + 5 : 0;
+      else if (ACTS_ALLOW.has(m.name)) {
         const arg = m.name === 'swat' ? (m.arg === -1 || m.arg === 0 || m.arg === 1 ? m.arg : 1) : m.name === 'scroll' ? fin(m.arg, -300, 300, 0) : undefined;
         playAct(you(), m.name, arg, !inGame(you()) && m.name !== 'meow');
       }
@@ -712,6 +715,76 @@
     } else if (!h.mode) {
       doAct('swat', 1);
     }
+  }
+
+  const pushes = [0, 0];
+  const effort = [0, 0];
+  const shift = window.CatPush.create();
+  let press = null;
+  let post = null;
+  let reached = '';
+  let pushTold = 0;
+  let pulls = null;
+  const free = (slot) => {
+    const w = world.state;
+    const c = cats[slot];
+    return !(hand || dangle || hold || gone || wish.open || c.cover || c.holds === true || w.rope && w.rope.hold[slot] >= 0 || /fly|dizzy|plop|nuzzle/.test(c.motion.act || ''));
+  };
+  function letUp() {
+    press = pulls = null;
+    shift.drop();
+  }
+  function stepPush(dt) {
+    if (press) {
+      press.t += dt;
+      if (nuzzleOn && press.run > 12) nuzzleEnd();
+      press.on = press.on || free(me) && (press.run > 12 && press.t > 0.09 || press.t > 0.4);
+    }
+    const b = cats[me].motion.body;
+    const S = cats[me].motion.tune.scale;
+    const busy = !!press && press.on && free(me);
+    const v = both();
+    shift.step(dt);
+    post = busy ? shift.place(S, input[me], { l: v.l, r: v.r, top: v.top, low: H - 2 }) : null;
+    if (!post) reached = '';
+    else if (reached !== shift.side) {
+      reached = hypot(b.x - post.x, b.y - post.y) < 30 * S ? shift.side : '';
+      if (reached) noise(me, 'pat', { gain: 0.4 });
+    }
+    const now = busy && (!post || !!reached);
+    if (now !== !!pushes[me] || now && clock > pushTold) {
+      pushTold = clock + 2;
+      if (peer && myState !== 'dnd') net.send({ t: 'act', name: 'push', arg: { on: now ? 1 : 0 } });
+    }
+    pushes[me] = now ? 1 : 0;
+    const o = you();
+    if (pushes[o] && (pushes[o] < clock || !peer || !free(o))) pushes[o] = 0;
+    for (const i of [0, 1]) strain(i, dt);
+  }
+  function strain(i, dt) {
+    const c = cats[i];
+    const s = c.state;
+    const z = c.motion.tune.scale;
+    effort[i] = pushes[i] ? effort[i] + dt : 0;
+    if (!pushes[i] || !s) return;
+    if (c.pace > 90) noise(i, 'tap', { every: 0.24, gain: 0.35, rate: 0.8 });
+    if (c.size < 0.6) return;
+    const fx = Math.sin(s.yaw);
+    const fy = Math.cos(s.yaw) * P.SIN_E;
+    if (c.pace > 150 && random() < dt * 9) puffs.add('dust', s.x - fx * 26 * z, s.y - fy * 26 * z, -fx * (60 + 90 * random()), -20 - 40 * random());
+    if (effort[i] > 0.9 && random() < dt * 0.9) puffs.add('sweat', s.x + c.head[0] - fx * 14 * z, s.y + c.head[1] - 20 * z, -fx * 70, -120);
+  }
+  function toRect(l, t, r, b) {
+    const p = toStage(l, t);
+    const q = toStage(r, b);
+    return { l: p.x, t: p.y, r: q.x, b: q.y };
+  }
+  function moveNote(e) {
+    const { el, dx, dy } = pulls;
+    el.style.left = clamp(e.clientX - dx, 90 - el.offsetWidth, innerWidth - 90) + 'px';
+    el.style.top = clamp(e.clientY - dy, 0, innerHeight - BAR - 40) + 'px';
+    const q = el.getBoundingClientRect();
+    shift.see(toRect(q.left, q.top, q.right, q.bottom));
   }
 
   function openMenu() {
@@ -1116,7 +1189,7 @@
     const w = world.state;
     const moving = p.x !== back.px || p.y !== back.py;
     const nearer = moving && d < nearMine({ x: back.px, y: back.py });
-    const tied = w.rope && w.rope.hold[me] >= 0 || w.ball && w.ball.hold === me;
+    const tied = pushes[me] || w.rope && w.rope.hold[me] >= 0 || w.ball && w.ball.hold === me;
     back.px = p.x;
     back.py = p.y;
     if (!DESK || !inside() || set.mode === 'work' || typing || c.cover || dangle || tied) { back.on = false; back.still = 0; return; }
@@ -1157,7 +1230,8 @@
   }
   function roam(e) {
     const p = track(e);
-    if (!hold && !e.buttons) { const kind = cats[me].motion.feel(p.x, p.y); if (kind) doAct(kind); }
+    if (press) press.run = max(press.run, hypot(p.x - press.x, p.y - press.y));
+    if (!hold && !press && !e.buttons) { const kind = cats[me].motion.feel(p.x, p.y); if (kind) doAct(kind); }
     if (hand) {
       hand.run += abs(p.x - hand.x);
       hand.x = p.x;
@@ -1187,7 +1261,18 @@
       document.body.classList.add('holding');
       return;
     }
-    if (!t) { tap(p); return; }
+    if (!t) {
+      tap(p, true);
+      const bar = press && !DESK && e.target.closest && e.target.closest('.note header');
+      if (bar) {
+        const el = bar.parentElement;
+        const q = el.getBoundingClientRect();
+        pulls = { el, dx: e.clientX - q.left, dy: e.clientY - q.top };
+        e.preventDefault();
+      }
+      if (press) try { document.body.setPointerCapture(e.pointerId); } catch {}
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     if (document.activeElement) document.activeElement.blur();
@@ -1196,7 +1281,8 @@
     if (t.kind === 'rope') { ask({ t: 'grab', kind: 'rope', end: t.end }); hold.asked = true; }
     document.body.classList.add('holding');
   }, true);
-  function tap(p) {
+  function tap(p, here = false) {
+    letUp();
     const w = world.state;
     const o = cats[you()];
     const b = o.motion.body;
@@ -1206,6 +1292,7 @@
       cats[you()].motion.bump((b.x >= p.x ? 1 : -1) * 160, 0, 0.5);
       if (peer && set.where === 'follow') net.send({ t: 'touch', how: 'punch' });
     }
+    if (!onIt) press = { x: p.x, y: p.y, run: 0, t: 0, on: false, here };
   }
   function letGo(forced) {
     if (!hold) return;
@@ -1224,7 +1311,17 @@
     if (h.kind === 'cloth') { h.o.sim.hold(null); if (h.moved > 8) h.o.sim.toss(vx * 0.9, vy * 0.9); return; }
     if (h.asked) ask({ t: 'release', vx, vy });
   }
-  for (const n of ['pointerup', 'pointercancel', 'blur']) addEventListener(n, () => { letGo(); endHand(); });
+  for (const n of ['pointerup', 'pointercancel', 'blur']) {
+    addEventListener(n, (e) => {
+      if (press && press.here && (n !== 'pointerup' || e.button === 0)) letUp();
+      letGo();
+      endHand();
+    });
+  }
+  addEventListener('pointermove', (e) => {
+    if (press && press.here && !(e.buttons & 1)) letUp();
+    else if (pulls) moveNote(e);
+  }, { passive: true });
   addEventListener('contextmenu', (e) => {
     const p = toStage(e.clientX, e.clientY);
     if (e.target.closest('input, textarea') || e.target.closest('#settings, #letter')) return;
@@ -1267,7 +1364,7 @@
   function keyboard(on, take = false) { typeTill = take ? performance.now() + 900 : 0; if (on !== typed || take) { typed = on; desk('focus', { on, take }); } }
   function touching(dt) {
     const p = input[me];
-    if (set.mode === 'work') petting = 0;
+    if (set.mode === 'work' || pushes[me]) petting = 0;
     else if (!on(you(), p, petting >= 1 ? 8 : 0) || cats[you()].cover) petting = max(0, min(1, petting) - dt / 0.25);
     else if (petting < 1 && cats[you()].pace < 300 && performance.now() - lastInput < 250) petting += dt / 0.12;
     else if (petting >= 1) petting = 1.6;
@@ -1276,7 +1373,7 @@
     if (!DESK) return;
     const p = input[me];
     const el = inside() && (wish.open || !$('letter').hidden) ? document.elementFromPoint(mouse.x, mouse.y) : null;
-    const solid = !gone && !!(hold || hand || el && el.closest('.float, #letter') || inside() && (under(p) || petting >= 1 && on(you(), p, 8)));
+    const solid = !gone && !!(hold || hand || press && press.here || el && el.closest('.float, #letter') || inside() && (under(p) || petting >= 1 && on(you(), p, 8)));
     let own = null;
     if (!gone && set.mode !== 'work' && (back.on || wish.open && wish.who === me)) {
       const b = cats[me].motion.body;
@@ -1328,6 +1425,7 @@
         if (hold && hold.asked) ask({ t: 'release', vx: 0, vy: 0 });
         letGo(true);
         endHand();
+        letUp();
         if (host) world.drop();
         myState = 'dnd';
         tellState();
@@ -1351,6 +1449,11 @@
       closeLetter();
       if (x === 0) tap(p);
       else if (x === 2) doAct('swat', -1);
+    } else if (m === 'u0') {
+      if (press && !press.here) letUp();
+    } else if (m[0] === 'f') {
+      const q = m.slice(1).split(' ').map((v) => Number(v) / devicePixelRatio);
+      if (press && q.length === 4 && q.every(Number.isFinite)) shift.see(toRect(...q));
     } else if (m[0] === 'w' && Number.isFinite(x)) wheel(-x / 1.2);
   }
   if (DESK) {
@@ -1409,7 +1512,8 @@
       gave.x *= f;
       gave.y *= f;
     }
-    if (hypot((a.x - b.x) / rx, (a.y - b.y) / (68 * g)) > 1.4) { const f = exp(-dt / 0.2); gave.x *= f; gave.y *= f; }
+    if (hypot((a.x - b.x) / rx, (a.y - b.y) / (68 * g)) > (pushes[you()] ? 2.2 : 1.4)) { const f = exp(-dt / 0.2); gave.x *= f; gave.y *= f; }
+    if (pushes[me]) { spot.on = spot.comes = false; return { x: p.x + gave.x, y: p.y + gave.y }; }
     const busy = min(moves.at, sync.movedAt + sync.need) > performance.now() - 350;
     const comes = spot.comes = busy ? !me : moves.at > sync.movedAt + (me ? 30 : -30);
     if (hypot((p.x - b.x) / (rx + 36 * g), (p.y - b.y + 40 * g) / (110 * g)) >= (spot.on ? 1.12 : 1) || !comes && (busy || !spot.on)) { spot.on = false; return { x: p.x + gave.x, y: p.y + gave.y }; }
@@ -1445,8 +1549,8 @@
     const ob = other.motion.body;
     const playing = holding(me) || inGame(me);
     for (const i of [0, 1]) {
-      const onBall = !!(w.ball && w.ball.hold === i);
-      if (cats[i].holds !== onBall) { cats[i].holds = onBall; cats[i].motion.hold(onBall); }
+      const how = w.ball && w.ball.hold === i ? true : pushes[i] ? 'push' : false;
+      if (cats[i].holds !== how) { cats[i].holds = how; cats[i].motion.hold(how); }
     }
     const falling = w.ball && w.ball.hold < 0 && !w.ball.gone && w.ball.vy > 60 && w.ball.y < H - 170 || rope && w.rope && !w.rope.gone && rope.pts[13].y < H - 170 && w.rope.hold[0] < 0 && w.rope.hold[1] < 0 || cloths.some((o) => o.on >= 0 && !o.t);
     mine.motion.gaze = other.motion.gaze = falling ? 1 : 0;
@@ -1455,10 +1559,20 @@
     other.motion.tune.lag = peer ? clamp(0.07 - trip.rtt * 0.00018, 0.035, 0.07) : 0.07;
     mine.motion.tune.watch = null;
     const taken = nuzzleOn > clock || hand || wish.open && wish.who === me;
-    if (mine.cover || taken) { onOwn = 0; mine.motion.waiting = false; }
+    mine.motion.lead(null);
+    if (post) {
+      const S = mine.motion.tune.scale;
+      onOwn = 0;
+      mine.motion.waiting = false;
+      mine.motion.tune.tight = 1;
+      spot.on = false;
+      gave.x = gave.y = 0;
+      mine.motion.moveTo(post.x + Math.sin(post.yaw) * 42 * S, post.y + Math.cos(post.yaw) * 42 * P.SIN_E * S);
+      if (pushes[me]) mine.motion.lead(post);
+    } else if (mine.cover || taken) { onOwn = 0; mine.motion.waiting = false; }
     else {
       mine.motion.tune.sleepAfter = 14;
-      const to = playing ? input[me] : led ? aside(dt) : beside(mine, other, input[me]);
+      const to = playing || pushes[me] && !led ? input[me] : led ? aside(dt) : beside(mine, other, input[me]);
       const { x, y } = inSight(to);
       mine.motion.tune.tight = led ? +(to !== spot) : +(to === input[me]);
       onOwn = back.on && nearMine(input[me]) < 1 ? onOwn + dt : 0;
@@ -1477,11 +1591,11 @@
       cats[i].motion.tune.wary = 0;
       cats[i].motion.tune.fond = !w.rope && present() && !away() ? 1 - P.smooth(110, 200, apart) : 0;
     }
-    mine.goal = trying.small > clock ? set.small : big ? 1 : onOwn > 0.12 ? max(0.7, set.small) : set.small;
+    mine.goal = trying.small > clock ? set.small : big ? 1 : onOwn > 0.12 || pushes[me] ? max(0.7, set.small) : set.small;
 
     const caught = petting >= 1 || wish.open === 'where';
     other.goal = trying.other > clock ? set.other : nuzzleOn > clock || dangle || hand || caught || (led ? grown : near > 0.35) || other.cover || fetch || holding(you()) || other.motion.act && !/wake|stretch|wash|scratch|yawn|sneeze/.test(other.motion.act)
-      || inGame(you()) && inGame(me) && hypot(mine.motion.body.x - ob.x, mine.motion.body.y - ob.y) < 320 || inGame(you()) && thing && hypot(input[you()].x - thing.x, input[you()].y - thing.y) < 260 ? 1 : set.other;
+      || inGame(you()) && inGame(me) && hypot(mine.motion.body.x - ob.x, mine.motion.body.y - ob.y) < 320 || inGame(you()) && thing && hypot(input[you()].x - thing.x, input[you()].y - thing.y) < 260 ? 1 : pushes[you()] ? max(0.7, set.other) : set.other;
     other.motion.lead(null);
     if (led) {
       const q = sync.cat;
@@ -1544,6 +1658,7 @@
     }
   }
 
+  let movedOn = 0;
   let calmTill = 0;
   let blinkAt = 8;
   let close = 0;
@@ -1566,15 +1681,32 @@
     const dy = B.y - A.y;
     if (abs(dx) + abs(dy) < 0.5) dx = 1;
     const d = hypot(dx / rx, dy / ry);
-    if (d < 1) {
-      const nx = dx / rx / d;
-      const ny = dy / ry / d;
-      const weight = (c) => c.cover ? 1e4 : size(c) ** 2 * (c.motion.lying ? 4 : 1) * (1 + 0.7 * (c.look.heavy || 0)) * (c === b && petting >= 1 ? 40 : 1);
+    const rolls = [a, b].map((c) => !!pushes[cats.indexOf(c)]);
+    let shoved = null;
+    if (rolls[0] !== rolls[1]) {
+      const c = rolls[0] ? a : b;
+      const s = rolls[0] ? 1 : -1;
+      const z = size(c);
+      const fx = Math.sin(c.motion.yaw);
+      const fy = Math.cos(c.motion.yaw) * P.SIN_E;
+      const l = hypot(fx, fy);
+      const ux = fx / l;
+      const uy = fy / l;
+      const u = (dx * ux + dy * uy) * s;
+      const v = (dy * ux - dx * uy) * s;
+      const reach = 1 / hypot(ux / (rx + 14 * z), uy / (ry + 8 * z));
+      const wide = 0.85 / hypot(uy / rx, ux / ry);
+      if (u > 0 && u < reach && abs(v) < wide) shoved = { x: ux * s, y: uy * s, by: reach - u, sx: uy * v, sy: -ux * v };
+    }
+    if (d < 1 || shoved) {
+      const nx = shoved ? shoved.x : dx / rx / d;
+      const ny = shoved ? shoved.y : dy / ry / d;
+      const weight = (c) => c.cover ? 1e4 : size(c) ** 2 * (c.motion.lying ? 4 : 1) * (1 + 0.7 * (c.look.heavy || 0)) * (c === b && petting >= 1 ? 40 : 1) * (rolls[c === b ? 1 : 0] ? 4 : 1);
       const rest = 1;
       const ma = weight(a) * (spot.comes ? 1 : rest);
       const mb = weight(b) * (spot.comes ? rest : 1);
-      const px = nx * rx * (1 - d);
-      const py = ny * ry * (1 - d);
+      const px = shoved ? nx * shoved.by : nx * rx * (1 - d);
+      const py = shoved ? ny * shoved.by : ny * ry * (1 - d);
       const va = a.motion.vel;
       const vb = led ? { x: B.vx, y: B.vy } : b.motion.vel;
       const l = hypot(nx, ny);
@@ -1585,7 +1717,24 @@
       A.y -= py * mine;
       if (led) { to.x -= px * mine; to.y -= py * mine; }
       else { B.x += px * ma / (ma + mb); B.y += py * ma / (ma + mb); }
-      if (hit > 450 && clock > calmTill) {
+      if (rolls[0] || rolls[1]) {
+        calmTill = clock + 2;
+        if (shoved) {
+          const e = 1 - exp(-dt / 0.22);
+          const x = shoved.sx * e;
+          const y = shoved.sy * e;
+          if (rolls[1]) { A.x += x; A.y += y; if (led) { to.x += x; to.y += y; } }
+          else if (!led) { B.x += x; B.y += y; }
+        }
+        const i = rolls[0] ? you() : me;
+        const by = rolls[0] ? va : vb;
+        if (rolls[0] !== rolls[1] && clock > movedOn && (by.x * nx + by.y * ny) * (rolls[0] ? 1 : -1) > 60) {
+          movedOn = clock + 6;
+          if (cats[i].motion.asleep) cats[i].motion.start('wake');
+          say(i === me ? $('mine') : $('say'), i, '诶诶诶', 1);
+          noise(i, 'mew', { gain: 0.5 });
+        }
+      } else if (hit > 450 && clock > calmTill) {
         calmTill = clock + 2;
         const go = min(hit, 1500) * 0.55;
         const hard = min(1, hit / 1600);
@@ -1602,8 +1751,8 @@
       c.was = { x: q.x, y: q.y };
     }
     const quiet = a.pace < 60 && b.pace < 60 && !a.motion.act && !b.motion.act && !a.cover && !b.cover && !b.motion.asleep;
-    const may = clock > meetAt && !hold && !wish.open && !typing && !(w.rope && !w.rope.gone) && !a.cover && !b.cover && peerState !== 'dnd' && set.mode !== 'work';
-    if (d < 1.12 && a.pace > 130 && clock > brushAt && clock > calmTill && !b.motion.asleep) {
+    const may = clock > meetAt && !hold && !wish.open && !typing && !(w.rope && !w.rope.gone) && !a.cover && !b.cover && !rolls[0] && !rolls[1] && peerState !== 'dnd' && set.mode !== 'work';
+    if (d < 1.12 && a.pace > 130 && clock > brushAt && clock > calmTill && !b.motion.asleep && !rolls[0] && !rolls[1]) {
       brushAt = clock + 5;
       calmTill = clock + 2;
       const x = (A.x + B.x) / 2;
@@ -1780,6 +1929,7 @@
     if (DESK && typing && performance.now() - typedAt > 3000) typing = false;
     touching(dt);
     comeBack(dt);
+    stepPush(dt);
     steer(dt);
     stepHand(dt);
     for (const c of cats) drawCat(c, dt);
@@ -1883,7 +2033,7 @@
   let hintAt = 2;
   let hints = 0;
   let greeted = false;
-  const test = window.duo = { frame, world, cats, input, paused: false, get me() { return me; }, get host() { return host; }, get peer() { return peer; }, get rope() { return rope; }, get hold() { return hold; }, openMenu, openPlace, openSettings, dress, get bot() { return bot; }, get dangle() { return dangle; }, net, cloths, trip, far, sync, get led() { return led; }, live, get kept() { return keptAs; }, get peerState() { return [peerState, peerMode]; }, picks, set, hear, wish, get petting() { return petting; }, get level() { return level; } };
+  const test = window.duo = { pushes, shift, get post() { return post; }, frame, world, cats, input, paused: false, get me() { return me; }, get host() { return host; }, get peer() { return peer; }, get rope() { return rope; }, get hold() { return hold; }, openMenu, openPlace, openSettings, dress, get bot() { return bot; }, get dangle() { return dangle; }, net, cloths, trip, far, sync, get led() { return led; }, live, get kept() { return keptAs; }, get peerState() { return [peerState, peerMode]; }, picks, set, hear, wish, get petting() { return petting; }, get level() { return level; } };
   function loop(now) {
     requestAnimationFrame(loop);
     const gap = now - last;

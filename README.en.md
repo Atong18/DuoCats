@@ -25,6 +25,7 @@ DuoCats is a lightweight, open-source desktop companion where two minimalist cat
   - **Red String Tug-of-War (`rope`):** Pull back and forth on a shared red string.
   - **Paper Note Ball (`paper`):** Jot a short note (up to 60 chars), crumple it into a ball, and toss it over.
   - **Cozy Blanket (`cloth`):** Leave a warm blanket waiting until your partner returns.
+- **Hold & Drag to Push:** Drag a window with the left button and your cat runs behind it, puts both paws on the edge, and pushes along; turn back and it runs round to the other side. Drag anything else and it pushes at the cursor. Push into the other cat and that one is shoved along. In Work mode the cat does not grow for it.
 - **Hand-Drawn Bubble Menu & Offline Playmate:** Right-click your cat for the sketched radial menu (Red String / Paper Note / Blanket / Settings), pick partner placement (Follow Cursor / Bottom-Right / Fixed), or play offline with the built-in AI partner (`src/partner.js`).
 - **Zero-Dependency Local Web Sandbox (`server.mjs`):** Pure Node.js HTTP + WebSocket server binding to `127.0.0.1:5270` by default.
 
@@ -106,6 +107,7 @@ For clean, reproducible binaries without local workspace paths embedded in panic
 | `3× Right Alt` | Cycle focus mode: **Stay** → **Work** → **Hide** |
 | Right-click cat | Open hand-drawn menu (Red String / Paper Note / Blanket / Settings) |
 | Click / Scroll / Shake | Paw tap, roll/climb, and gentle cuddle wiggle |
+| Hold left button and drag | Push with both paws: against the edge of a window being moved, otherwise at the cursor |
 | Pet or lift partner's cat | Direct playful interaction |
 | Settings → Partner Placement | Choose **Follow Cursor**, **Bottom-Right**, or **Fixed** |
 
