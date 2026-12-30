@@ -1,0 +1,10 @@
+app/target/
+app/dist/
+app/gen/
+release-artifacts/
+node_modules/
+*.log
+*.tmp
+.env
+.DS_Store
+Thumbs.db
