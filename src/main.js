@@ -245,6 +245,25 @@
   const net = window.Net.connect((m) => {
     if (!m || typeof m !== 'object' || typeof m.t !== 'string') return;
     if (m.t === 'hello') {
+      if (m.resetPeer) {
+        inbox = [];
+        world.state = { rope: null, ball: null };
+        shownBall = null;
+        fetch = null;
+        rope = null;
+        ropeId = 0;
+        $('text').value = '';
+        if (wish.open === 'write') closeMenu();
+        if (!$('letter').hidden) {
+          $('letter').hidden = true;
+          $('letter').querySelector('p').textContent = '';
+          $('letter').querySelector('footer').textContent = '';
+        }
+        peerName = '';
+        set.theirs = '';
+        theirs = null;
+        keep();
+      }
       if (!m.met) peerName = '';
       newTrip();
       keptAs = '';
@@ -351,7 +370,9 @@
       if (ev) happen(ev);
     } else if (m.t === 'blanket' || m.t === 'later') {
       const item = sanitizeInboxItem(m.t === 'blanket' ? { kind: 'blanket', at: m.at } : m);
-      if (item && inbox.length < 8) inbox.push(item);
+      if (!item || inbox.length >= 8) return false;
+      inbox.push(item);
+      return true;
     } else if (m.t === 'bare') {
       uncover(me);
     } else if (m.t === 'view' && m.v && typeof m.v === 'object') {
@@ -811,6 +832,7 @@
     nowStrip.show(340);
     try { localStorage.setItem('duo-cats.knows', '1'); } catch {}
   }
+  const sendFail = () => say($('mine'), me, net.pending >= 8 ? '没发出去：待发送的满 8 条了' : '没发出去：还没和 TA 配对或没连上', 3.8);
   function openPlace() {
     if ((!met && !ready) || dangle) return;
     closeMenu();
@@ -864,9 +886,11 @@
     }
     if (kind === 'set') { openSettings(); return; }
     if (kind !== 'blanket') { ask({ t: 'drop', kind }); return; }
+    if (peer || met) {
+      const sent = net.send(peer ? { t: peerState === 'dnd' ? 'later' : 'blanket', kind: 'blanket', at: Date.now() } : { t: 'mail', kind: 'blanket' });
+      if (!sent) { sendFail(); return; }
+    }
     cover(you());
-    if (peer) net.send({ t: peerState === 'dnd' ? 'later' : 'blanket', kind: 'blanket', at: Date.now() });
-    else if (met) net.send({ t: 'mail', kind: 'blanket' });
   };
 
   const showWhere = () => {
@@ -1142,15 +1166,20 @@
     e.preventDefault();
     const text = $('text').value.trim().slice(0, 60);
     if (!text) return $('text').focus();
+    const later = peer && peerState === 'dnd';
+    const offline = met && !peer;
+    if ((later || offline) && !net.send({ t: later ? 'later' : 'mail', kind: 'paper', text, at: Date.now() })) {
+      sendFail();
+      return $('text').focus();
+    }
     Bubble.burst(...(sheetOfPaper.at.x ? [sheetOfPaper.at.x, sheetOfPaper.at.y] : toPage(HOME.x, H - 250)), 80, 60);
     closeMenu();
     $('text').blur();
-    if (peer && peerState === 'dnd') { net.send({ t: 'later', kind: 'paper', text, at: Date.now() }); say($('mine'), me, `${ta()}忙完就能看到`, 3); return; }
+    if (later) { say($('mine'), me, '纸条已加入发送队列', 3); return; }
     ask({ t: 'drop', kind: 'paper', text });
-    if (met && !peer) {
-      net.send({ t: 'mail', kind: 'paper', text });
+    if (offline) {
       if (world.state.ball) world.state.ball.mail = true;
-      say($('mine'), me, `${ta()}回来就能看到`, 3);
+      say($('mine'), me, '纸条已保存，重连后再发', 3);
     }
   };
 
