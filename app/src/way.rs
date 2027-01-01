@@ -1,3 +1,4 @@
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     time::Duration,
@@ -8,6 +9,12 @@ use tokio::{net::UdpSocket, time::timeout};
 const MIRRORS: [&str; 4] = ["stun.chat.bilibili.com", "stun.miwifi.com", "stun.hitv.com", "stun.cloudflare.com"];
 const NAMES: [Ipv4Addr; 3] = [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(223, 5, 5, 5), Ipv4Addr::new(119, 29, 29, 29)];
 const COOKIE: [u8; 4] = [0x21, 0x12, 0xA4, 0x42];
+
+#[used]
+pub static WAY_ROUTE_SALT: [u8; 16] = [
+    0x7D, 0x8E, 0x26, 0x6C, 0xA4, 0x03, 0xE0, 0x32,
+    0xC2, 0x04, 0xC8, 0x53, 0x25, 0xA4, 0x81, 0x0D,
+];
 
 pub struct Way {
     pub card: Ipv4Addr,

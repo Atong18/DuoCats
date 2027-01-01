@@ -1,3 +1,4 @@
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
@@ -21,7 +22,8 @@
   const MODES = new Set(['stay', 'work', 'away']);
   const WHERES = new Set(['follow', 'corner', 'fixed']);
   const ACTS_ALLOW = new Set(['swat', 'scroll', 'purr', 'dizzy', 'meow']);
-  const TOUCH_ALLOW = new Set(['rub2', 'lift', 'drop', 'punch']);
+  const TOUCH_ALLOW = new Set(['rub2', 'lift', 'drop', 'punch', 'pounce']);
+  const ABLE = 2;
 
   const set = { small: 0.4, other: 0.5, where: 'follow', spotX: HOME.x, spotY: HOME.y, lag: 0.07, mode: 'stay', dnd: false, visit: true, name: '', look: '', mate: '', sound: 0.6, theirs: '', screens: true };
   try {
@@ -100,6 +102,7 @@
   let theirsAt = 0;
   let peerMode = 'stay';
   let peerGirth = 1;
+  let peerAble = 1;
   let keptAs = '';
   let lastInput = performance.now();
   let moved = false;
@@ -107,7 +110,17 @@
   let clock = 0;
 
   const world = window.World.create((ev) => { happen(ev); net.send({ t: 'ev', ev }); });
-  const request = (slot, m) => { if (host) world.request(slot, m, false); else if (slot === me) net.send({ t: 'req', m }); };
+  let kicks = 0;
+  const guessed = {};
+  const guess = (ev) => { if (ev.who === me && clock - (guessed[ev.e] || -9) > 0.12) { guessed[ev.e] = clock; happen(ev); } };
+  const stale = (ev) => ev.who === me && ['hit', 'swat', 'trap', 'tap', 'steal'].includes(ev.e) && clock - (guessed[ev.e] === undefined ? -9 : guessed[ev.e]) < 0.7;
+  const request = (slot, m) => {
+    if (host) { world.request(slot, m, false); return; }
+    if (slot !== me) return;
+    if (m.t === 'kick') m.k = ++kicks;
+    net.send({ t: 'req', m });
+    if (m.t === 'kick') world.ahead.kick(me, m, guess);
+  };
   const ask = (m) => request(me, m);
 
   const sync = window.CatSync.create();
@@ -142,7 +155,7 @@
     const now = performance.now();
     const mine = cats[me].motion;
     const holds = w.ball && w.ball.hold >= 0;
-    led = peer && sync.on && !cats[y].cover && !fetch && (set.where === 'follow' || inGame(y) && !!(w.rope || w.ball && (w.ball.hold === y || w.ball.joined[me])));
+    led = peer && sync.on && !cats[y].cover && !fetch && (set.where === 'follow' || inGame(y) && !!(w.rope || w.yarn || w.ball && (w.ball.hold === y || w.ball.joined[me])));
     if (led) {
       const o = sync.ahead;
       const a = mine.body;
@@ -155,7 +168,7 @@
       nigh = l - closing * 0.55 < (nigh ? 340 : 260);
       grown = l - max(0, closing) * 0.2 < (grown ? 230 : 180);
     } else nigh = grown = false;
-    sync.step(now - tick < 40 ? tick : now, led && nigh && !holds && !(mine.laid && cats[y].motion.laid), mine.laid);
+    sync.step(now - tick < 40 ? tick : now, led && nigh && !holds && !match() && !(mine.laid && cats[y].motion.laid), mine.laid);
     if (!peer || !far.on) return;
     const p = w.rope && w.rope.tug ? far : sync.mouse;
     q.x = p.x;
@@ -167,9 +180,10 @@
   const present = () => peer || botOn();
   const away = () => !present() || peerState === 'away' || peerState === 'dnd';
   const reachable = () => botOn() || peer && peerState !== 'dnd';
+  const match = () => !!(world.state.yarn && !world.state.yarn.gone);
   const inGame = (i) => {
     const w = world.state;
-    return !!(w.rope && !w.rope.gone && w.rope.joined[i] || w.ball && !w.ball.gone && w.ball.joined[i] && !w.ball.mail);
+    return !!(match() && w.yarn.joined[i] || w.rope && !w.rope.gone && w.rope.joined[i] || w.ball && !w.ball.gone && w.ball.joined[i] && !w.ball.mail);
   };
   let peerName = '';
   const ta = () => peerName || 'TA';
@@ -210,7 +224,7 @@
     el.hidden = true;
     return { kind, el, g: c.getContext('2d'), d, hot: 0, dx, dy, icon, b: Bubble.create({ w: 90, h: 86, heavy: 3.5, el, float: 0.8, from: () => crown(who()) }) };
   }
-  const OWN = [['rope', '红线'], ['paper', '纸团'], ['blanket', '毯子'], ['set', '设置']];
+  const OWN = [['rope', '红线'], ['paper', '纸团'], ['yarn', '足球'], ['blanket', '毯子'], ['set', '设置']];
   const button = (box, kind, name) => {
     const el = document.createElement('button');
     el.type = 'button';
@@ -225,7 +239,7 @@
     return el;
   };
   const picks = {
-    own: OWN.map(([kind, name], i) => pickOf(button($('menu'), kind, name), kind, (i - 1.5) * 102, [-92, -138, -138, -92][i], () => me, (g, t, hot) => T.icon(g, kind, t, hot))),
+    own: OWN.map(([kind, name], i) => pickOf(button($('menu'), kind, name), kind, (i - 2) * 96, [-78, -128, -146, -128, -78][i], () => me, (g, t, hot) => T.icon(g, kind, t, hot))),
   };
   const strip = Bubble.create({ el: $('where'), fit: $('where'), heavy: 3.4, float: 0.5, box: true, from: () => crown(you()) });
   const sheetOfPaper = Bubble.create({ el: $('write'), fit: $('write'), heavy: 3.8, float: 0.7, from: () => crown(me) });
@@ -268,7 +282,7 @@
       newTrip();
       keptAs = '';
       peerMode = 'stay';
-      peerGirth = 1;
+      peerGirth = peerAble = 1;
       nuzzleEnd();
       letUp();
       pushes[0] = pushes[1] = 0;
@@ -281,7 +295,7 @@
       linked = ready = true;
       bot = window.Partner.create(you(), (slot, q) => world.request(slot, q, false));
       peerState = peer ? 'busy' : met ? 'away' : 'busy';
-      if (peer) world.state = { rope: null, ball: null };
+      if (peer) world.state = { rope: null, ball: null, yarn: null, score: [0, 0] };
       if (!met && set.theirs) { set.theirs = ''; keep(); }
       dress();
       if (Array.isArray(m.mail)) {
@@ -311,7 +325,7 @@
       newTrip();
       keptAs = '';
       peerMode = 'stay';
-      peerGirth = 1;
+      peerGirth = peerAble = 1;
       const b = world.state.ball;
       if (b && b.mail) world.state.ball = null;
       world.drop();
@@ -349,6 +363,7 @@
       peerState = STATES.has(m.s) ? m.s : 'busy';
       peerMode = MODES.has(m.m) ? m.m : 'stay';
       peerGirth = m.z ? fin(m.z, 0.25, 1, 1) : 1;
+      peerAble = fin(m.v, 1, 99, 1);
       keptNow(WHERES.has(m.w) ? m.w : 'follow');
     } else if (m.t === 'p') {
       if (!timely(m)) return;
@@ -364,10 +379,13 @@
     } else if (m.t === 'req' && host) {
       world.request(you(), m.m, true);
     } else if (m.t === 'w' && !host) {
-      if (timely(m)) world.applyRemote(m.s);
+      if (timely(m)) {
+        world.applyRemote(m.s);
+        world.ahead.heard((Number(m.e) > 0 ? Number(m.e) + (Number(m.h) || 0) + late() * 750 : performance.now()) / 1000);
+      }
     } else if (m.t === 'ev' && !host) {
       const ev = sanitizeEvent(m.ev);
-      if (ev) happen(ev);
+      if (ev && !stale(ev)) happen(ev);
     } else if (m.t === 'blanket' || m.t === 'later') {
       const item = sanitizeInboxItem(m.t === 'blanket' ? { kind: 'blanket', at: m.at } : m);
       if (!item || inbox.length >= 8) return false;
@@ -384,12 +402,13 @@
       if (L.has(m.id)) { set.theirs = m.id; keep(); dress(); }
     } else if (m.t === 'act') {
       if (m.name === 'push') pushes[you()] = m.arg && m.arg.on === 1 ? clock + 5 : 0;
+      else if (m.name === 'aim' || m.name === 'strike') prowling(you(), m.name, m.arg);
       else if (ACTS_ALLOW.has(m.name)) {
         const arg = m.name === 'swat' ? (m.arg === -1 || m.arg === 0 || m.arg === 1 ? m.arg : 1) : m.name === 'scroll' ? fin(m.arg, -300, 300, 0) : undefined;
         playAct(you(), m.name, arg, !inGame(you()) && m.name !== 'meow');
       }
     } else if (m.t === 'touch') {
-      if (TOUCH_ALLOW.has(m.how)) touched(m.how);
+      if (TOUCH_ALLOW.has(m.how)) touched(m.how, fin(m.p, 0, 1, 0));
     } else if (m.t === 'thanks') {
       uncover(you());
       cats[you()].motion.start('purr');
@@ -404,7 +423,7 @@
     switch (raw.e) {
       case 'crumple': return { e: 'crumple', x: fin(raw.x, -200, W + 200, W / 2), v: fin(raw.v, 0, 5000, 0) };
       case 'taut': return { e: 'taut' };
-      case 'drop': return (raw.kind === 'rope' || raw.kind === 'paper') && by >= 0 ? { e: 'drop', kind: raw.kind, by } : null;
+      case 'drop': return (raw.kind === 'rope' || raw.kind === 'paper' || raw.kind === 'yarn') && by >= 0 ? { e: 'drop', kind: raw.kind, by } : null;
       case 'plop': return who >= 0 ? { e: 'plop', who, power: fin(raw.power, 0, 1, 0.5) } : null;
       case 'heave': return who >= 0 ? { e: 'heave', who, power: fin(raw.power, 0, 1, 0.5), held: !!raw.held } : null;
       case 'win': return who >= 0 ? { e: 'win', who, x: fin(raw.x, 40, W - 40, W / 2), y: fin(raw.y, 100, H - 10, H - 20) } : null;
@@ -413,7 +432,10 @@
       case 'swat': return who >= 0 ? { e: 'swat', who, side: raw.side === -1 ? -1 : 1 } : null;
       case 'opened': return who >= 0 ? { e: 'opened', who } : null;
       case 'leave': return raw.kind === 'rope' || raw.kind === 'paper' ? { e: 'leave', kind: raw.kind } : null;
-      case 'out': return raw.kind === 'rope' || raw.kind === 'paper' ? { e: 'out', kind: raw.kind } : null;
+      case 'out': return raw.kind === 'rope' || raw.kind === 'paper' || raw.kind === 'yarn' ? { e: 'out', kind: raw.kind } : null;
+      case 'hit': case 'tap': case 'trap': case 'steal': return who >= 0 ? { e: raw.e, who, x: fin(raw.x, -200, W + 200, W / 2), y: fin(raw.y, -200, H + 200, H / 2), power: fin(raw.power, 0, 1, 0.5) } : null;
+      case 'thud': case 'post': return { e: raw.e, x: fin(raw.x, -200, W + 200, W / 2), y: fin(raw.y, -200, H + 200, H / 2), wall: raw.wall ? 1 : 0 };
+      case 'goal': return who >= 0 ? { e: 'goal', who, side: 1 - who, end: !!raw.end } : null;
       default: return null;
     }
   }
@@ -423,11 +445,14 @@
     $('error').textContent = text;
   }
 
-  const THROAT = new Set(['meow', 'mew', 'trill', 'growl', 'screech', 'yawn', 'sneeze']);
+  const THROAT = new Set(['meow', 'mew', 'trill', 'growl', 'screech', 'yawn', 'sneeze', 'bark', 'whine']);
+  const CRY = { meow: 'bark', mew: 'whine', trill: 'whine', growl: 'bark', screech: 'bark' };
+  const isDog = (i) => cats[i].look.kind === 'dog';
   const pan = (x) => x / W * 2 - 1;
   function noise(slot, name, o = {}) {
     const c = cats[slot];
-    Sound.play(name, { ...o, rate: (o.rate || 1) * (THROAT.has(name) ? c.look.voice : 1), gain: (o.gain || 1) * (0.5 + 0.5 * min(1, c.size)), x: pan(c.motion.body.x) });
+    const n = isDog(slot) && CRY[name] || name;
+    Sound.play(n, { ...o, rate: (o.rate || 1) * (n === 'bark' ? Math.sqrt(c.look.voice) : THROAT.has(n) ? c.look.voice : 1), gain: (o.gain || 1) * (0.5 + 0.5 * min(1, c.size)), x: pan(c.motion.body.x) });
   }
   const ACTS = {
     yawn: [[0.2, 'yawn']],
@@ -451,9 +476,9 @@
     if (s.act !== q.act) { q.act = s.act; q.at = clock; q.n = 0; }
     const list = ACTS[s.act];
     if (list) while (q.n < list.length && clock - q.at >= list[q.n][0]) { const [, name, o] = list[q.n++]; noise(i, name, o); }
-    Sound.loop('purr' + i, 'purring', max(s.fx.purr || 0, s.act === 'nuzzle' ? 0.8 : 0) * big, at);
+    Sound.loop('purr' + i, 'purring', isDog(i) ? 0 : max(s.fx.purr || 0, s.act === 'nuzzle' ? 0.8 : 0) * big, at);
     q.nap = s.sleep > 0.7 ? q.nap + dt : 0;
-    Sound.loop('nap' + i, c.look.heavy ? 'snoring' : 'napping', q.nap ? clamp(1 - (q.nap - 16) / 6, 0, 1) * big * 0.8 : 0, at);
+    Sound.loop('nap' + i, isDog(i) || c.look.heavy ? 'snoring' : 'napping', q.nap ? clamp(1 - (q.nap - 16) / 6, 0, 1) * big * 0.8 : 0, at);
     if (c.size > 0.8 && s.air < 1 && c.pace > 420 && !c.pull) {
       q.step += dt * min(13, 6 + c.pace / 160);
       if (q.step > 1) { q.step = 0; noise(i, 'tap', { gain: 0.6 }); }
@@ -475,6 +500,7 @@
       bot.wake();
       Sound.play('whoosh', { gain: 0.6, rate: 0.8 });
       if (ev.by === you()) say($('say'), you(), '', 3.2, ev.kind);
+      if (ev.kind === 'yarn' && !did.ball) { did.ball = true; say($('mine'), me, '走过去就能推着跑，左键射门，碰到球就能断', 5); }
     } else if (ev.e === 'plop') {
       for (const i of [0, 1]) {
         const [x, y] = floorDir(i);
@@ -514,6 +540,35 @@
     } else if (ev.e === 'sink') {
       if (rope) rope.sink();
       letGo(true);
+    } else if (ev.e === 'steal') {
+      noise(ev.who, 'pat');
+      strokes(ev.x, ev.y - 6, 6, 0.4);
+      if (clock > stealAt) { stealAt = clock + 1.4; say(ev.who === me ? $('mine') : $('say'), ev.who, ['断！', '拿来！', '我的球'][floor(random() * 3)], 0.8); }
+    } else if (ev.e === 'trap') noise(ev.who, 'pat', { gain: 0.5 });
+    else if (ev.e === 'tap') noise(ev.who, 'tap', { gain: 0.7, rate: 0.8 });
+    else if (ev.e === 'thud') {
+      Sound.play(ev.wall ? 'land' : 'thud', { x: pan(ev.x), gain: 0.8 });
+      for (let j = 0; j < 3; j++) puffs.add('dust', ev.x + (random() - 0.5) * 30, ev.y + (ev.wall ? 0 : 20), (random() - 0.5) * 160, -random() * 60);
+    } else if (ev.e === 'post') {
+      Sound.play('post', { x: pan(ev.x) });
+      strokes(ev.x, ev.y - 30, 7, 0.45);
+    } else if (ev.e === 'hit') {
+      Sound.play('pat', { x: pan(ev.x), gain: 0.5 + 0.5 * ev.power, rate: 0.85 });
+      if (ev.power > 0.35) strokes(ev.x, ev.y, 5 + Math.round(4 * ev.power), 0.5);
+    } else if (ev.e === 'goal') {
+      T.net[ev.side] = 1;
+      pop[1 - ev.side] = 1;
+      const f = world.state.field || view();
+      const gx = ev.side ? f.r - 60 : f.l + 60;
+      const gy = (f.top + H) / 2;
+      for (let j = 0; j < (ev.end ? 5 : 2); j++) puffs.heart(gx, gy - 40, gx + (random() - 0.5) * 160, gy - 120 - random() * 60, 1.1 + random() * 0.5, 2);
+      strokes(gx, gy - 30, 12, 0.8);
+      Sound.play(ev.end ? 'win' : 'goal', { x: pan(gx) * 0.5 });
+      c(ev.who).start(ev.end ? 'purr' : 'meow');
+      noise(ev.who, 'meow', { gain: 0.8 });
+      c(1 - ev.who).start('plop');
+      say(ev.who === me ? $('mine') : $('say'), ev.who, ev.end ? '赢啦！' : '进！', 1.6);
+      letGo(true);
     } else if (ev.e === 'swat') {
       c(ev.who).swat(ev.side);
     } else if (ev.e === 'opened') {
@@ -532,7 +587,12 @@
       puffs.add('hit', x + Math.cos(a) * 58 * farDist, y + Math.sin(a) * 50 * farDist, Math.cos(a) * 210, Math.sin(a) * 210);
     }
   };
-  const did = { shake: false, heave: false };
+  const did = { shake: false, heave: false, ball: false };
+  const pop = [0, 0];
+  let stealAt = 0;
+  let joinAt = 0;
+  let goalShow = 0;
+  let shownYarn = null;
   let twang = 0;
   let gauge = 0;
   let knot = [0, 0];
@@ -625,7 +685,7 @@
     if (name === 'swat') m.swat(arg);
     else if (name === 'scroll') m.scroll(arg);
     else if (['purr', 'dizzy', 'meow'].includes(name) && !nuzzleOn) m.start(name);
-    if (name === 'meow') { say(slot === me ? $('mine') : $('say'), slot, '喵！', 1.1); noise(slot, 'meow'); }
+    if (name === 'meow') { say(slot === me ? $('mine') : $('say'), slot, isDog(slot) ? '汪！' : '喵！', 1.1); noise(slot, 'meow'); }
     if (quietly) return;
     if (name === 'swat') {
       const g = cats[slot].size > 0.8 ? 1 : 0.55;
@@ -639,12 +699,13 @@
     playAct(me, name, arg);
     if (peer && myState !== 'dnd' && (name === 'meow' || inGame(me) || clock > actAt)) { actAt = clock + 0.35; net.send({ t: 'act', name, arg }); }
   }
-  function touched(how) {
+  function touched(how, p = 0) {
     const m = cats[me].motion;
     const o = cats[you()];
     if (how === 'rub2') { if (rubbed < clock) say($('say'), you(), '摸摸', 1.8); rubbed = clock + 1.5; }
     else if (how === 'lift' && !dangle && !nuzzleOn && !cats[me].cover) { say($('say'), you(), '拎起来！', 1.6); liftUp(me, m.body.y, false); }
     else if (how === 'drop' && dangle && dangle.slot === me) letDrop(0, 0);
+    else if (how === 'pounce') pounced(me, p);
     else if (how === 'punch') { m.bump(90, 0, 0.7); strokes(m.body.x, m.body.y - 40 * cats[me].size, 7); noise(me, 'clap'); o.motion.swat(1); }
   }
 
@@ -739,6 +800,111 @@
     }
   }
 
+  let aim = null;
+  let landing = null;
+  let theirAim = 0;
+  const late = () => min(0.15, trip.rtt / 2000);
+  const tellAct = (name, arg) => { if (peer && myState !== 'dnd') net.send({ t: 'act', name, arg }); };
+  function quarry(slot) {
+    const p = input[slot];
+    const b = cats[slot].motion.body;
+    const o = cats[1 - slot];
+    const q = o.motion.body;
+    const near = hypot(q.x - b.x, (q.y - b.y) * 1.4) < 260;
+    const cat = present() && near && !o.cover && (hypot(p.x - q.x, p.y - q.y + 30) < 150 || hypot(p.x - b.x, p.y - b.y) < 100);
+    return cat ? { x: q.x, y: q.y, far: 128, low: H - 2, cat } : { x: p.x, y: p.y, low: H - 2, cat };
+  }
+  function lieInWait() {
+    const w = world.state;
+    const c = cats[me];
+    if (aim || hand || dangle || hold || gone || wish.open || c.cover || c.holds || w.rope && (w.rope.tug || w.rope.hold[me] >= 0) || /fly|dizzy|plop|nuzzle|leap/.test(c.motion.act || '')) return false;
+    aim = { t: 0, told: 0, here: false };
+    c.motion.aim(quarry(me));
+    return true;
+  }
+  function giveUp() {
+    if (!aim) return;
+    aim = null;
+    cats[me].motion.aim(null);
+    tellAct('aim', 0);
+  }
+  function letFly() {
+    if (!aim) return;
+    const { t } = aim;
+    const c = cats[me];
+    const b = c.motion.body;
+    const q = quarry(me);
+    const dx = q.x - b.x;
+    const dy = q.y - b.y;
+    const d = hypot(dx, dy) || 1;
+    const p = clamp((t - 0.15) / 1.05, 0, 1);
+    const l = clamp(d - (q.cat ? 88 : 42 * SCALE * c.size), q.cat ? 4 : 14, 90 + 260 * p);
+    const n = (v) => Math.round(v * 1000) / 1000;
+    const arg = { x: Math.round(b.x + dx / d * l), y: Math.round(min(H - 2, b.y + dy / d * l)), a: n(d > 12 ? atan2(dx, dy / P.SIN_E) : c.state ? c.state.yaw : 0.8), w: t < 0.15 ? 0.1 : 0.05, f: n(0.19 + l / 1250), h: Math.round(16 + 0.17 * l + 14 * p), p: n(p) };
+    aim = null;
+    landing = { at: clock + arg.w + arg.f, p };
+    prowling(me, 'strike', arg);
+    tellAct('strike', arg);
+  }
+  function prowling(slot, name, raw) {
+    const m = cats[slot].motion;
+    if (dangle || cats[slot].cover) return;
+    if (name === 'aim') {
+      if (raw) { theirAim = clock + 20; m.aim(quarry(slot)); } else m.aim(null);
+      return;
+    }
+    if (!raw || typeof raw !== 'object') return;
+    const z = { x1: fin(raw.x, -200, W + 200, m.body.x), y1: fin(raw.y, -200, H, m.body.y), yaw: fin(raw.a, -4, 4), wait: fin(raw.w, 0.03, 0.2, 0.05), fly: fin(raw.f, 0.15, 0.6, 0.3), apex: fin(raw.h, 5, 120, 30) };
+    const p = fin(raw.p, 0, 1);
+    m.pounce(z);
+    setTimeout(() => noise(slot, 'jump', { gain: 0.5 + 0.4 * p }), z.wait * 1000);
+    setTimeout(() => {
+      if (m.act !== 'leap') return;
+      noise(slot, p > 0.6 ? 'thud' : 'pat', { gain: 0.5 + 0.4 * p });
+      dust(slot, 3 + Math.round(5 * p));
+      if (p > 0.8) puffs.ring(z.x1 + 40 * Math.sin(z.yaw), z.y1 + 6);
+    }, (z.wait + z.fly) * 1000);
+  }
+  function pounced(slot, p) {
+    const c = cats[slot];
+    const m = c.motion;
+    const o = cats[1 - slot].motion.body;
+    const d = hypot(m.body.x - o.x, m.body.y - o.y) || 1;
+    const x = (m.body.x - o.x) / d;
+    const y = (m.body.y - o.y) / d;
+    if (m.asleep) m.start('wake');
+    if (p > 0.7 && !/fly|dizzy|plop|leap/.test(m.act || '') && !c.cover) m.start('plop', { vx: x * 420, vz: y * 420 });
+    else m.bump(x * (160 + 320 * p), y * 120, 0.5 + 0.5 * p);
+    strokes((m.body.x + o.x) / 2, (m.body.y + o.y) / 2 - 42 * c.size, 7 + Math.round(4 * p), max(0.5, c.size));
+    noise(slot, 'clap');
+    if (p > 0.35) say(slot === me ? $('mine') : $('say'), slot, '！', 0.7);
+  }
+  function stepAim(dt) {
+    for (const i of [0, 1]) if (cats[i].motion.act === 'aim') {
+      const on = i === me ? !!aim : peer && clock < theirAim;
+      cats[i].motion.aim(on ? quarry(i) : null);
+      if (on) noise(i, 'rustle', { every: 0.42, gain: 0.22 * min(1, cats[i].size) });
+    }
+    if (aim) {
+      aim.t += dt;
+      if (cats[me].motion.act !== 'aim' || wish.open || gone) giveUp();
+      else if (clock > aim.told) { aim.told = clock + 5; tellAct('aim', 1); }
+    }
+    if (landing && clock >= landing.at) {
+      const { p } = landing;
+      const a = cats[me].motion;
+      const b = cats[you()].motion.body;
+      landing = null;
+      if (a.act !== 'leap') return;
+      const o = world.state.yarn;
+      if (o && !o.gone && hypot(o.x - a.body.x, o.y - a.body.y) < 130) ask({ t: 'kick', ...swing() });
+      else if (present() && set.mode !== 'work' && !cats[you()].cover && hypot(b.x - a.body.x, (b.y - a.body.y) * 1.5) < 128) {
+        pounced(you(), 0.22 + 0.78 * p);
+        if (peer) net.send(peerAble >= 2 ? { t: 'touch', how: 'pounce', p: Math.round((0.22 + 0.78 * p) * 100) / 100 } : { t: 'touch', how: 'punch' });
+      }
+    }
+  }
+
   const pushes = [0, 0];
   const effort = [0, 0];
   const shift = window.CatPush.create();
@@ -750,7 +916,7 @@
   const free = (slot) => {
     const w = world.state;
     const c = cats[slot];
-    return !(hand || dangle || hold || gone || wish.open || c.cover || c.holds === true || w.rope && w.rope.hold[slot] >= 0 || /fly|dizzy|plop|nuzzle/.test(c.motion.act || ''));
+    return !(hand || dangle || hold || gone || wish.open || c.cover || c.holds === true || slot === me && aim || match() || w.rope && w.rope.hold[slot] >= 0 || /fly|dizzy|plop|nuzzle|leap|aim/.test(c.motion.act || ''));
   };
   function letUp() {
     press = pulls = null;
@@ -816,6 +982,7 @@
     off('rope', !reachable() || !!(w.rope && (w.rope.hold[0] >= 0 || w.rope.hold[1] >= 0)));
     off('paper', !!(w.ball && !w.ball.read && !w.ball.gone));
     off('blanket', !!cats[you()].cover);
+    off('yarn', !reachable() || !!w.yarn || peer && peerAble < 2);
     closeMenu();
     hush($('say'));
     hush($('mine'));
@@ -912,7 +1079,7 @@
   }
   $('where').onclick = (e) => { const b = e.target.closest('button'); if (b) { closeMenu(); live(b.dataset.where); } };
 
-  const tellState = () => net.send({ t: 'state', s: myState, m: gone ? 'away' : set.mode, w: set.where, z: myGirth() });
+  const tellState = () => net.send({ t: 'state', s: myState, m: gone ? 'away' : set.mode, w: set.where, z: myGirth(), v: ABLE });
   const thereAs = () => ({ corner: '你在那边只待在右下角', fixed: '你在那边被固定着', follow: '你在那边跟着鼠标' })[keptAs || 'follow'];
   function keptNow(how) {
     const was = keptAs;
@@ -1060,6 +1227,20 @@
   $('copycode').onclick = () => copy($('copycode'), $('code').textContent, $('code'));
   $('copylink').onclick = () => copy($('copylink'), net.link($('nets').value));
   $('renew').onclick = () => showPair(net.renew() ? '换好了，原来的码不能用了' : '你是从对方的链接进来的，要在对方那边换');
+  // For a report when something does not work: no code, no address, no name.
+  async function diagnosis() {
+    const r = window.CatRender;
+    const v = DESK ? await window.__TAURI__.app.getVersion().catch(() => '?') : '网页';
+    const n = net.state || {};
+    return [
+      `双猫 ${v}，${navigator.userAgent.replace(/^Mozilla\/5\.0 /, '')}`,
+      `画面：${r.plain ? '简化画法' : '正常'}，${r.chip || '没有显卡信息'}，中断 ${r.falls} 次，每百万点 ${r.cost.toFixed(2)} 毫秒，档位 ${level}，两帧间隔 ${mean.toFixed(0)} 毫秒`,
+      `屏幕：${innerWidth}×${innerHeight}，缩放 ${devicePixelRatio}`,
+      `联网：${n.up ? `已连上，${n.road}，来回 ${n.ms} 毫秒` : n.dialing ? '正在找对方' : '等对方来连'}，中转服务器${n.online === null || n.online === undefined ? '还没回应' : n.online ? '通' : '不通'}${n.trouble ? '，' + n.trouble : ''}`,
+      `模式：${set.mode}，对方 ${peerState}，对方版本能力 ${peerAble}`,
+    ].join('\n');
+  }
+  $('copydiag').onclick = async () => copy($('copydiag'), await diagnosis());
   let knocks = '';
   let shut = '';
   $('letin').onclick = () => { const id = knocks; knocks = ''; net.welcome(id); showPair('好，等对方连进来'); };
@@ -1129,12 +1310,11 @@
     }
     const now = whose === 'me' ? cats[me].name : cats[you()].name;
     for (const q of faces) q.el.setAttribute('aria-pressed', String(q.id === now));
-    $('lookhint').textContent = whose === 'mate' ? '配对前，由另一只陪练猫陪你' : peer ? `${ta()}在自己那边选择黑猫或大橘` : '核心版精选黑猫与大橘';
+    $('lookhint').textContent = whose === 'mate' ? '配对前，由另一只陪练陪你' : peer ? `${ta()}的样子由${ta()}自己选` : '挑一个自己喜欢的';
   }
   function drawFace() {
     const q = faces.find((z) => !z.done);
     if (!q) return;
-    q.done = true;
     if (tinyName !== q.id) {
       tinyName = q.id;
       if (tinyR) tinyR.coat(q.id);
@@ -1143,7 +1323,7 @@
     const g = q.c.getContext('2d');
     const k2 = 1.02;
     const shape = P.solve({ ...P.SIT, headYaw: 0.22, headRoll: -0.05 }, -0.5, L.build(q.id));
-    tinyR.render(shape, k2, 0, 0, 2, 0.4);
+    q.done = tinyR.render(shape, k2, 0, 0, 2, 0.4) || window.CatRender.settled;
     g.clearRect(0, 0, 128, 128);
     g.drawImage(tiny, 62 - VIEW.left * k2, 118 - VIEW.up * k2);
   }
@@ -1202,6 +1382,7 @@
   const swing = () => (performance.now() - flick.t > 90 ? { vx: 0, vy: 0 } : { vx: Math.round(flick.vx), vy: Math.round(flick.vy) });
   function under(p) {
     const w = world.state;
+    if (match() && shownYarn && w.yarn.goal < 0 && hypot(p.x - shownYarn.x, p.y - shownYarn.y + shownYarn.z) < 36) return { kind: 'yarn' };
     if (w.ball && shownBall && !w.ball.gone && w.ball.hold < 0 && hypot(p.x - shownBall.x, p.y - shownBall.y) < 32) return { kind: 'paper' };
     if (w.rope && rope && !w.rope.gone && w.rope.hold[me] < 0) {
       let best = null;
@@ -1251,7 +1432,7 @@
     const w = world.state;
     const moving = p.x !== back.px || p.y !== back.py;
     const nearer = moving && d < nearMine({ x: back.px, y: back.py });
-    const tied = pushes[me] || w.rope && w.rope.hold[me] >= 0 || w.ball && w.ball.hold === me;
+    const tied = pushes[me] || aim || match() && w.yarn.joined[me] || w.rope && w.rope.hold[me] >= 0 || w.ball && w.ball.hold === me;
     back.px = p.x;
     back.py = p.y;
     if (!DESK || !inside() || set.mode === 'work' || typing || c.cover || dangle || tied) { back.on = false; back.still = 0; return; }
@@ -1314,8 +1495,17 @@
     const p = track(e);
     const ui = e.target.closest && e.target.closest('.float, .bar, #letter');
     if (!ui) { closeMenu(); closeLetter(); }
-    if (ui || e.button !== 0) return;
+    if (ui) return;
+    if (e.button === 1) {
+      e.preventDefault();
+      if (!lieInWait()) return;
+      aim.here = true;
+      try { document.body.setPointerCapture(e.pointerId); } catch {}
+      return;
+    }
+    if (e.button !== 0) return;
     const t = under(p);
+    if (t && t.kind === 'yarn') { tap(p, true); return; }
     if (!t && onCat(p) && set.mode !== 'work' && !cats[you()].cover && !dangle && !(world.state.rope && world.state.rope.tug)) {
       e.preventDefault();
       try { document.body.setPointerCapture(e.pointerId); } catch {}
@@ -1350,6 +1540,7 @@
     const b = o.motion.body;
     const onIt = set.mode !== 'work' && hypot(p.x - b.x, p.y - b.y + 45 * o.size) < 90 * o.size;
     doAct('swat', 1);
+    if (w.yarn) { ask({ t: 'kick', ...swing() }); return; }
     if (onIt && cats[me].size > 0.8 && !(w.rope && w.rope.tug)) {
       cats[you()].motion.bump((b.x >= p.x ? 1 : -1) * 160, 0, 0.5);
       if (peer && set.where === 'follow') net.send({ t: 'touch', how: 'punch' });
@@ -1380,7 +1571,12 @@
       endHand();
     });
   }
+  function release() { if (aim) letFly(); }
+  addEventListener('pointerup', (e) => { if (e.button === 1) release(); });
+  for (const n of ['pointercancel', 'blur']) addEventListener(n, () => { if (aim && aim.here) release(); });
+  addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
   addEventListener('pointermove', (e) => {
+    if (aim && aim.here && !(e.buttons & 4)) release();
     if (press && press.here && !(e.buttons & 1)) letUp();
     else if (pulls) moveNote(e);
   }, { passive: true });
@@ -1445,7 +1641,7 @@
     if (!DESK) return;
     const p = input[me];
     const el = inside() && (wish.open || !$('letter').hidden) ? document.elementFromPoint(mouse.x, mouse.y) : null;
-    const solid = !gone && !!(hold || hand || press && press.here || el && el.closest('.float, #letter') || inside() && (under(p) || petting >= 1 && on(you(), p, 8) || MAC && set.mode !== 'work' && nearMine(p) < 1));
+    const solid = !gone && !!(hold || hand || press && press.here || aim && aim.here || el && el.closest('.float, #letter') || inside() && (under(p) || petting >= 1 && on(you(), p, 8) || MAC && set.mode !== 'work' && nearMine(p) < 1));
     let own = null;
     if (!gone && set.mode !== 'work' && (back.on || wish.open && wish.who === me)) {
       const b = cats[me].motion.body;
@@ -1478,7 +1674,7 @@
     if (m === 'away') {
       closeMenu();
       closeLetter();
-      say($('mine'), me, MAC ? '躲起来啦，点菜单栏的小猫图标叫我' : '躲起来啦，连按三次右 Alt 叫我', 2);
+      say($('mine'), me, `躲起来啦，连按三次右 ${MAC ? 'Option，或点菜单栏的小猫' : 'Alt '}叫我`, 2);
       leaving = setTimeout(() => desk('mode', { mode: m }), 1700);
       return;
     }
@@ -1505,6 +1701,7 @@
         letGo(true);
         endHand();
         letUp();
+        giveUp();
         if (host) world.drop();
         myState = 'dnd';
         tellState();
@@ -1533,8 +1730,10 @@
       if (wish.open !== 'set') closeMenu();
       closeLetter();
       if (x === 0) tap(p);
+      else if (x === 1) lieInWait();
       else if (x === 2) doAct('swat', -1);
-    } else if (m === 'u0') {
+    } else if (m === 'u1') release();
+    else if (m === 'u0') {
       if (press && !press.here) letUp();
     } else if (m[0] === 'f') {
       const q = m.slice(1).split(' ').map((v) => Number(v) / devicePixelRatio);
@@ -1544,12 +1743,103 @@
   if (DESK) {
     document.body.classList.add('desk');
     $('quit').hidden = $('moderow').hidden = $('screenrow').hidden = false;
-    $('modehint').hidden = MAC;
+    $('modehint').hidden = false;
+    if (MAC) $('modehint').textContent = '连按三次右 Option 切换模式';
     $('quit').onclick = () => desk('quit');
     const page = new window.__TAURI__.core.Channel();
     page.onmessage = hear;
     desk('desk', { page });
     desk('mode', { mode: set.mode });
+    (function initUpgradePanel() {
+      const box = $('upgradebox');
+      if (!box || !window.__TAURI__?.core?.invoke) return;
+      box.hidden = false;
+      if (MAC) {
+        $('upgcontrols').hidden = true;
+        $('copynode').hidden = true;
+        $('upgmac').hidden = false;
+        return;
+      }
+      const invoke = window.__TAURI__.core.invoke;
+      const listen = window.__TAURI__.event?.listen;
+      let upg = { revision: 0, node_id: '', current_version: '0.2.0', upgrade_push_enabled: true, auto_upgrade_enabled: false, stage: 'idle', target_version: null };
+      const showUpgHint = (msg) => {
+        const el = $('upghint');
+        if (!el) return;
+        el.textContent = msg || '';
+        el.hidden = !msg;
+      };
+      const renderUpg = () => {
+        $('upgver').textContent = `v${upg.current_version || '0.2.0'}`;
+        $('upgpush').checked = !!upg.upgrade_push_enabled;
+        $('upgauto').checked = !!upg.auto_upgrade_enabled;
+        $('copynode').disabled = !upg.node_id;
+        const hasPending = upg.stage !== 'idle' && !!upg.target_version;
+        $('upgopen').hidden = !hasPending;
+        if (hasPending) $('upgopen').textContent = `查看升级弹窗（v${upg.target_version}）`;
+      };
+      const mergeUpg = (snap) => {
+        if (!snap || typeof snap !== 'object') return;
+        if ((upg.revision || 0) > 0 && (snap.revision || 0) < (upg.revision || 0)) return;
+        upg = snap;
+        renderUpg();
+      };
+      $('copynode').onclick = () => upg.node_id && copy($('copynode'), upg.node_id);
+      $('upgpush').onchange = async (e) => {
+        const next = !!e.target.checked;
+        $('upgpush').disabled = true;
+        try {
+          const snap = await invoke('set_upgrade_push_enabled', { enabled: next });
+          if (snap) mergeUpg(snap);
+          showUpgHint(next ? '已开启官方签名升级拉起通道' : '已关闭远程升级拉起通道');
+        } catch (err) {
+          $('upgpush').checked = !next;
+          showUpgHint(`保存失败：${err}`);
+        } finally {
+          $('upgpush').disabled = false;
+        }
+      };
+      $('upgauto').onchange = async (e) => {
+        const next = !!e.target.checked;
+        $('upgauto').disabled = true;
+        try {
+          const snap = await invoke('set_auto_upgrade_enabled', { enabled: next });
+          if (snap) mergeUpg(snap);
+          showUpgHint(next ? '已开启默认自动升级（验签后静默替换）' : '已切回升级弹窗确认模式');
+        } catch (err) {
+          $('upgauto').checked = !next;
+          showUpgHint(`保存失败：${err}`);
+        } finally {
+          $('upgauto').disabled = false;
+        }
+      };
+      $('upgsubmit').onclick = async () => {
+        const raw = ($('upgtoken').value || '').trim();
+        if (!raw) return;
+        $('upgsubmit').disabled = true;
+        showUpgHint('正在校验 Ed25519 签名…');
+        try {
+          const snap = await invoke('submit_signed_upgrade_token', { token: raw });
+          if (snap) mergeUpg(snap);
+          $('upgtoken').value = '';
+          showUpgHint('签名校验通过，已拉起升级流程');
+        } catch (err) {
+          showUpgHint(`验签拒绝：${err}`);
+        } finally {
+          $('upgsubmit').disabled = false;
+        }
+      };
+      $('upgopen').onclick = () => { void invoke('open_upgrade_modal').catch((err) => showUpgHint(String(err))); };
+      (async () => {
+        try {
+          if (listen) await listen('duocats://upgrade-state', (ev) => mergeUpg(ev.payload));
+        } catch {}
+        try {
+          const snap = await invoke('get_upgrade_state');
+          if (snap) mergeUpg(snap);
+        } catch {}
+      })();
+    })();
     addEventListener('pointerdown', (e) => {
       const t = e.target.closest && e.target.closest(TEXT);
       if (!t) return;
@@ -1651,7 +1941,7 @@
       const how = w.ball && w.ball.hold === i ? true : pushes[i] ? 'push' : false;
       if (cats[i].holds !== how) { cats[i].holds = how; cats[i].motion.hold(how); }
     }
-    const falling = w.ball && w.ball.hold < 0 && !w.ball.gone && w.ball.vy > 60 && w.ball.y < H - 170 || rope && w.rope && !w.rope.gone && rope.pts[13].y < H - 170 && w.rope.hold[0] < 0 && w.rope.hold[1] < 0 || cloths.some((o) => o.on >= 0 && !o.t);
+    const falling = w.yarn && w.yarn.z > 150 || w.ball && w.ball.hold < 0 && !w.ball.gone && w.ball.vy > 60 && w.ball.y < H - 170 || rope && w.rope && !w.rope.gone && rope.pts[13].y < H - 170 && w.rope.hold[0] < 0 && w.rope.hold[1] < 0 || cloths.some((o) => o.on >= 0 && !o.t);
     mine.motion.gaze = other.motion.gaze = falling ? 1 : 0;
     const hd = other.motion.body;
     other.motion.tune.watch = peer && set.where !== 'follow' && !away() && !inGame(you()) ? { x: input[you()].x - hd.x, y: input[you()].y - (hd.y - 60 * other.size) } : null;
@@ -1688,12 +1978,12 @@
     for (const i of [0, 1]) {
       cats[i].motion.tune.carry = 0;
       cats[i].motion.tune.wary = 0;
-      cats[i].motion.tune.fond = !w.rope && present() && !away() ? 1 - P.smooth(110, 200, apart) : 0;
+      cats[i].motion.tune.fond = !w.rope && !w.yarn && present() && !away() ? 1 - P.smooth(110, 200, apart) : 0;
     }
-    mine.goal = trying.small > clock ? set.small : big ? 1 : onOwn > 0.12 || pushes[me] ? max(0.7, set.small) : set.small;
+    mine.goal = trying.small > clock ? set.small : big || match() && w.yarn.joined[me] ? 1 : onOwn > 0.12 || pushes[me] ? max(0.7, set.small) : set.small;
 
     const caught = petting >= 1 || wish.open === 'where';
-    other.goal = trying.other > clock ? set.other : nuzzleOn > clock || dangle || hand || caught || (led ? grown : near > 0.35) || other.cover || fetch || holding(you()) || other.motion.act && !/wake|stretch|wash|scratch|yawn|sneeze/.test(other.motion.act)
+    other.goal = trying.other > clock ? set.other : nuzzleOn > clock || dangle || hand || caught || (led ? grown : near > 0.35) || other.cover || fetch || holding(you()) || match() && w.yarn.joined[you()] || other.motion.act && !/wake|stretch|wash|scratch|yawn|sneeze/.test(other.motion.act)
       || inGame(you()) && inGame(me) && hypot(mine.motion.body.x - ob.x, mine.motion.body.y - ob.y) < 320 || inGame(you()) && thing && hypot(input[you()].x - thing.x, input[you()].y - thing.y) < 260 ? 1 : pushes[you()] ? max(0.7, set.other) : set.other;
     other.motion.lead(null);
     if (led) {
@@ -1702,7 +1992,7 @@
       other.motion.moveTo(q.gx, q.gy);
       other.motion.lead(q);
     } else if (nuzzleOn > clock || dangle || other.cover) {
-    } else if (inGame(you()) && present() && (w.rope || w.ball && (w.ball.hold === you() || w.ball.joined[me]))) {
+    } else if (inGame(you()) && present() && (w.rope || w.yarn || w.ball && (w.ball.hold === you() || w.ball.joined[me]))) {
       other.motion.moveTo(input[you()].x, input[you()].y);
       other.motion.tune.sleepAfter = 1e9;
     } else if (fetch) {
@@ -1830,7 +2120,7 @@
         if (rolls[0] !== rolls[1] && clock > movedOn && (by.x * nx + by.y * ny) * (rolls[0] ? 1 : -1) > 60) {
           movedOn = clock + 6;
           if (cats[i].motion.asleep) cats[i].motion.start('wake');
-          say(i === me ? $('mine') : $('say'), i, '诶诶诶', 1);
+          say(i === me ? $('mine') : $('say'), i, isDog(i) ? '汪？' : '诶诶诶', 1);
           noise(i, 'mew', { gain: 0.5 });
         }
       } else if (hit > 450 && clock > calmTill) {
@@ -1850,7 +2140,7 @@
       c.was = { x: q.x, y: q.y };
     }
     const quiet = a.pace < 60 && b.pace < 60 && !a.motion.act && !b.motion.act && !a.cover && !b.cover && !b.motion.asleep;
-    const may = clock > meetAt && !hold && !wish.open && !typing && !(w.rope && !w.rope.gone) && !a.cover && !b.cover && !rolls[0] && !rolls[1] && peerState !== 'dnd' && set.mode !== 'work';
+    const may = clock > meetAt && !hold && !wish.open && !typing && !match() && !(w.rope && !w.rope.gone) && !a.cover && !b.cover && !rolls[0] && !rolls[1] && peerState !== 'dnd' && set.mode !== 'work';
     if (d < 1.12 && a.pace > 130 && clock > brushAt && clock > calmTill && !b.motion.asleep && !rolls[0] && !rolls[1]) {
       brushAt = clock + 5;
       calmTill = clock + 2;
@@ -1879,12 +2169,19 @@
     }
   }
 
-  const POINTS = [1e9, 150e3, 52e3, 26e3, 14e3];
+  // How finely the cats are drawn: so many points of each for one picture. It begins modestly, is told by the graphics chip
+  // how long it took, and never asks for more than SHARE ms of its time for one cat, so that the rest of the screen stays smooth.
+  const POINTS = [1.2e6, 150e3, 52e3, 26e3, 14e3];
+  const SHARE = 3.5;
+  let allowed = 110e3;
+  let level = cats[0].draw.soft ? 3 : 0;
   function finely(w, h) {
-    const most = POINTS[level];
+    const { cost, timed } = window.CatRender;
+    const can = cost ? clamp(SHARE / cost * 1e6, 14e3, 1.2e6) : clock > (timed ? 12 : 4) ? 600e3 : allowed;
+    if (can < allowed * 0.8 || can > allowed * 1.4) allowed = can;
+    const most = min(POINTS[level], allowed);
     return w * h * 4 <= most ? [2, 1] : [1, Math.min(1, Math.sqrt(most / (w * h)))];
   }
-  let level = cats[0].draw.soft ? 3 : 0;
   function drawCat(c, dt) {
     c.sizeV += (320 * (c.goal - c.size) - 26 * c.sizeV) * dt;
     c.size = max(0.2, c.size + c.sizeV * dt);
@@ -1897,7 +2194,7 @@
     c.box.style.opacity = hidden ? 0 : 1;
     const fat = c.look.heavy === 1;
     c.motion.tune.heavy = c.look.heavy || 0;
-    c.motion.tune.dog = false;
+    c.motion.tune.dog = isDog(i);
     c.motion.tune.face = false;
     c.motion.tune.stride = c.look.build.stride || 1;
     const shape = P.solve(s.pose, s.yaw, c.look.build);
@@ -1961,6 +2258,25 @@
     if (net.send({ t: 'p', x, y, vx: v.vx, vy: v.vy, b, d, ...stamp() }) !== false) Object.assign(sentAt, { x, y, cat: b, d, rest: fresh ? 0 : sentAt.rest + 1 });
   }
 
+  const sizes = () => cats.map((c) => (c.motion.act === 'fly' || c.cover ? 0 : max(0.8, c.size)));
+  function drawYarn(dt, g) {
+    const w = world.state;
+    if (!w.yarn) { shownYarn = null; return; }
+    const o = host || w.yarn.gone || w.yarn.goal >= 0 || !world.ahead.yarn ? w.yarn : world.ahead.yarn;
+    if (!shownYarn || shownYarn.id !== o.id) shownYarn = { id: o.id, x: o.x, y: o.y, z: o.z, look: T.yarn() };
+    const q = shownYarn;
+    if (abs(o.z - q.z) > 260 || hypot(o.x - q.x, o.y - q.y) > 420) Object.assign(q, { look: T.yarn(), x: o.x, y: o.y, z: o.z });
+    const e = host ? 1 : 1 - exp(-dt / 0.028);
+    const on = host ? 0 : 0.028;
+    q.x += (o.x + o.vx * on - q.x) * e;
+    q.y += (o.y + o.vy * on - q.y) * e;
+    q.z += (o.z - q.z) * e;
+    q.look.update(dt, q.x, q.y, q.z);
+    if (!o.gone) q.look.floor(under2d, q.x, q.y, q.z);
+    const behind = q.z < 60 && cats.some((c) => c.motion.body.y > q.y + 26 && abs(c.motion.body.x - q.x) < 80 * c.size && c.motion.body.y - q.y < 130);
+    q.look.draw(behind ? under2d : g, q.x, q.y, q.z);
+  }
+
   function frame(dt) {
     clock += dt;
     const idle = (performance.now() - lastInput) / 1000;
@@ -1994,13 +2310,14 @@
       f.r = min(v.r, o.r);
       f.top = max(v.top, o.top);
       f.sky = min(v.top, o.top);
-      world.step(dt, input, cats.map((c) => c.motion.body), [me === 0 || present(), me === 1 || present()]);
+      world.step(dt, input, cats.map((c) => c.motion.body), [me === 0 || present(), me === 1 || present()], sizes());
       if (world.state.rope && rope && ropeId === world.state.rope.id && !world.state.rope.gone && world.state.rope.hold[0] < 0 && world.state.rope.hold[1] < 0 && rope.out(f.l, f.r)) world.request(me, { t: 'lost', id: ropeId }, false);
     }
+    else if (peer) world.ahead.step(performance.now() / 1000, dt, cats.map((c) => c.motion.body), [true, true], sizes(), guess);
     const w = world.state;
     const now = performance.now();
     if (peer) {
-      const any = !!(w.rope || w.ball);
+      const any = !!(w.rope || w.ball || w.yarn);
       if (any) sentEmpty = 0;
       if (host && now - lastSent > (any ? 13 : 60) && sentEmpty < 4) {
         lastSent = now;
@@ -2009,16 +2326,20 @@
       }
     }
     if (hold && hold.kind === 'rope' && hold.asked && !w.rope) letGo(true);
+    if (match() && !w.yarn.joined[me] && w.yarn.z < 120 && clock > joinAt && hypot(input[me].x - w.yarn.x, input[me].y - w.yarn.y) < 120) { joinAt = clock + 0.4; ask({ t: 'join', kind: 'yarn' }); }
 
     const d = devicePixelRatio || 1;
     const g = over;
-    const full = !!(w.rope || w.ball || fetch || rope || cloths.length || puffs.any || dangle || gauge > 0.01 || cats.some((c) => c.air > 0.5 || c.motion.act));
+    const full = !!(w.rope || w.ball || w.yarn || goalShow > 0.01 || fetch || rope || cloths.length || puffs.any || dangle || gauge > 0.01 || cats.some((c) => c.air > 0.5 || c.motion.act));
     if (full !== shown) { shown = full; $('over').hidden = $('under').hidden = !full; }
     if (full) for (const c of [over, under2d]) {
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, c.canvas.width, c.canvas.height);
       c.setTransform(k * d, 0, 0, k * d, ox * d, oy * d);
     }
+    const pitch = w.field || view();
+    goalShow += ((match() ? 1 : 0) - goalShow) * (1 - exp(-dt / 0.2));
+    if (goalShow > 0.01) T.rink(under2d, pitch, goalShow);
     puffs.floor(under2d, dt);
     const pulling = w.rope && w.rope.tug;
     if (pulling) lastTug = w.rope;
@@ -2030,6 +2351,7 @@
     comeBack(dt);
     stepPush(dt);
     steer(dt);
+    stepAim(dt);
     stepHand(dt);
     for (const c of cats) drawCat(c, dt);
     collide(dt);
@@ -2061,6 +2383,9 @@
       const m = cats[you()].mouth;
       T.paper(g, fetch.got ? m[0] : fetch.x, fetch.got ? m[1] : fetch.y, 0, 1, max(0.05, fetch.k * 0.8));
     } else shownBall = null;
+    drawYarn(dt, g);
+    for (const i of [0, 1]) pop[i] = max(0, pop[i] - dt / 0.6);
+    if (goalShow > 0.01) T.goals(g, pitch, goalShow, dt, w.score || [0, 0], clock, pop);
 
     drape(dt, g);
     puffs.draw(g, dt);
@@ -2110,14 +2435,14 @@
       if (!did.shake && tug.age > 0.8 && tug.age < 5) say($('mine'), me, '晃鼠标，使劲！', 2.2);
       else if (!did.heave && tug.age > 3.5) say($('mine'), me, '先松一下，再猛拽！', 2.4);
     }
-    if (ready && clock > hintAt && hints < 3 && !wish.open && !w.rope && !w.ball && !cats[me].cover && !cats[you()].cover) {
+    if (ready && clock > hintAt && hints < 3 && !wish.open && !w.rope && !w.ball && !w.yarn && !cats[me].cover && !cats[you()].cover) {
       hintAt = clock + 6 + hints++ * 5;
       let known = true;
       try { known = !!localStorage.getItem('duo-cats.knows'); } catch {}
       if (!known) say($('mine'), me, DESK ? '鼠标挪到我身上，点右键' : '点一下右键', DESK ? 4.4 : 3.2);
     }
     status();
-    const may = set.screens && !wish.open && !hold && !hand && !w.rope;
+    const may = set.screens && !wish.open && !hold && !hand && !w.rope && !w.yarn;
     if (may !== roams) { roams = may; desk('roam', { on: may }); }
     sense();
     if (DESK && !greeted && ready && clock > 1.2) {
@@ -2132,14 +2457,21 @@
   let hintAt = 2;
   let hints = 0;
   let greeted = false;
-  const test = window.duo = { pushes, shift, get post() { return post; }, frame, world, cats, input, paused: false, get me() { return me; }, get host() { return host; }, get peer() { return peer; }, get rope() { return rope; }, get hold() { return hold; }, openMenu, openPlace, openSettings, dress, get bot() { return bot; }, get dangle() { return dangle; }, net, cloths, trip, far, sync, get led() { return led; }, live, get kept() { return keptAs; }, get peerState() { return [peerState, peerMode]; }, picks, set, hear, wish, get petting() { return petting; }, get level() { return level; } };
+  const test = window.duo = { get aim() { return aim; }, lieInWait, letFly, pounced, pushes, shift, get post() { return post; }, frame, world, cats, input, paused: false, get me() { return me; }, get host() { return host; }, get peer() { return peer; }, get rope() { return rope; }, get hold() { return hold; }, openMenu, openPlace, openSettings, dress, get bot() { return bot; }, get dangle() { return dangle; }, net, cloths, trip, far, sync, get led() { return led; }, live, get kept() { return keptAs; }, get peerState() { return [peerState, peerMode]; }, picks, set, hear, wish, get petting() { return petting; }, get level() { return level; } };
+  let upgradeReadySent = false;
   function loop(now) {
     requestAnimationFrame(loop);
     const gap = now - last;
     const calm = !shown && !wish.open && !speech.size && performance.now() - max(lastInput, theirsAt) > 1500;
     if (gap < (calm ? 31 : 10)) return;
     last = tick = now;
-    if (!test.paused) frame(clamp(gap / 1000, 0.001, 0.05));
+    if (!test.paused) {
+      frame(clamp(gap / 1000, 0.001, 0.05));
+      if (DESK && !MAC && !upgradeReadySent) {
+        upgradeReadySent = true;
+        void window.__TAURI__?.core?.invoke?.('confirm_upgrade_ready').catch(() => {});
+      }
+    }
     if (!calm && gap < 1500) pace(gap);
   }
   let slow = 0;

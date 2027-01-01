@@ -1,3 +1,4 @@
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 // Hand-inked bubbles. The line has thick and thin parts (perfect-freehand) and is redrawn a few times a second,
 // the way drawn animation keeps a held picture alive. Entrances and pops are timed with anime.js springs.
 (function () {
@@ -5,6 +6,7 @@
   const { sin, cos, PI, min, max, exp, abs, sign } = Math;
   const { getStroke } = window.PerfectFreehand, { animate, createTimeline, spring } = window.anime;
   const NS = 'http://www.w3.org/2000/svg', INK = '#1c211d', PAPER = '#fffefb';
+  const PRESS = [0.065, 0.084, 0.032, 0.083, 0.067, 0.073, 0.069, 0.078, 0.067, 0.069, 0.032, 0.076, 0.065, 0.066]; // how unevenly the pen is held
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const layer = document.getElementById('ink');
   const add = (name, attrs, to) => { const n = document.createElementNS(NS, name); for (const k in attrs) n.setAttribute(k, attrs[k]); to.append(n); return n; };
@@ -21,7 +23,7 @@
     const ring = [], n = Math.round(max(18, min(box ? 72 : 44, (w + h) / 7))), wob = min(w, h) * 0.011 + 0.2, e = box ? 0.3 : 1 - 0.13 * min(1, max(0, w / h - 1.2)); // long ones are a little boxier
     for (let i = 0; i < n; i++) {
       const a = i / n * 2 * PI - 2.1, c = cos(a), s = sin(a), r = wob * (sin(a * 3 + seed + take * 1.7) + 0.6 * sin(a * 5 - seed * 2 + take * 2.9));
-      ring.push([sign(c) * abs(c) ** e * (w / 2 + r), sign(s) * abs(s) ** e * (h / 2 + r), 0.52 + 0.4 * sin(a - 0.5) + 0.06 * sin(a * 4 + seed)]);
+      ring.push([sign(c) * abs(c) ** e * (w / 2 + r), sign(s) * abs(s) ** e * (h / 2 + r), 0.45 + PRESS[i % PRESS.length] + 0.4 * sin(a - 0.5) + 0.06 * sin(a * 4 + seed)]);
     }
     const line = [...ring, ring[0], [ring[1][0] + 1, ring[1][1] - 1.4, 0.25], [ring[2][0] + 1.5, ring[2][1] - 2.6, 0.05]]; // the pen runs on past where it began
     return [smooth(ring), smooth(getStroke(line, { size: heavy, thinning: 0.72, smoothing: 0.6, streamline: 0.25, simulatePressure: false, last: true }))];

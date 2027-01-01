@@ -1,3 +1,4 @@
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 (function () {
   'use strict';
   const { sin, PI, exp, min, max, abs, floor, random } = Math;
@@ -111,16 +112,16 @@
   };
 
   const BANK = {
-    yawn: [0.3, () => breathy(1.2, 16, (t) => 700 + 900 * sin(PI * min(1, t / 1.1)), (t) => bell(t, 0, 0.4, 0.65, 1.2) ** 1.3, 1.1)],
-    sneeze: [0.55, () => mixIn(mixIn(blank(0.4), breathy(0.32, 17, (t) => 5200 - 7000 * t, (t) => attack(t, 0.008, 0.06), 1.1), 0, 1.3), knock(0.1, 420, 180, 0.025, 0.7), 0, 0.5)],
-    sniff: [0.3, () => many(0.5, [0, 0.17, 0.3], (i) => breathy(0.11, 60 + i, (t) => 1900 + 9000 * t, (t) => bell(t, 0, 0.05, 0.07, 0.11), 1.4))],
-    lick: [0.3, () => lick(18), () => lick(19)],
-    scratch: [0.34, () => many(1.3, Array.from({ length: 8 }, (_, i) => i * 0.153), (i) => breathy(0.1, 70 + i, (t) => 2300 - 7000 * t, (t) => bell(t, 0, 0.012, 0.03, 0.09), 1.3))],
-    pat: [0.5, () => knock(0.12, 430, 190, 0.026, 2.2, 51), () => knock(0.12, 480, 215, 0.022, 2.4, 52)],
-    tap: [0.2, () => knock(0.06, 480, 280, 0.011, 1.6, 53)],
-    clap: [0.5, () => mixIn(breathy(0.12, 54, () => 1250, (t) => attack(t, 0.001, 0.022), 1), knock(0.1, 300, 150, 0.02, 0.4), 0, 0.5)],
-    jump: [0.26, () => mixIn(whistle(0.17, [[0, 250], [0.17, 560]], [[0, 0], [0.02, 1], [0.17, 0]]), breathy(0.17, 55, (t) => 700 + 5000 * t, (t) => bell(t, 0, 0.05, 0.06, 0.17), 1), 0, 0.5)],
-    land: [0.44, () => knock(0.16, 270, 125, 0.04, 1.8, 56)],
+    yawn: [0.3, () => breathy(1.2, 65, (t) => 700 + 900 * sin(PI * min(1, t / 1.1)), (t) => bell(t, 0, 0.4, 0.65, 1.2) ** 1.3, 1.1)],
+    sneeze: [0.55, () => mixIn(mixIn(blank(0.4), breathy(0.32, 84, (t) => 5200 - 7000 * t, (t) => attack(t, 0.008, 0.06), 1.1), 0, 1.3), knock(0.1, 420, 180, 0.025, 0.7), 0, 0.5)],
+    sniff: [0.3, () => many(0.5, [0, 0.17, 0.3], (i) => breathy(0.11, 83 + i, (t) => 1900 + 9000 * t, (t) => bell(t, 0, 0.05, 0.07, 0.11), 1.4))],
+    lick: [0.3, () => lick(67), () => lick(73)],
+    scratch: [0.34, () => many(1.3, Array.from({ length: 8 }, (_, i) => i * 0.153), (i) => breathy(0.1, 69 + i, (t) => 2300 - 7000 * t, (t) => bell(t, 0, 0.012, 0.03, 0.09), 1.3))],
+    pat: [0.5, () => knock(0.12, 430, 190, 0.026, 2.2, 78), () => knock(0.12, 480, 215, 0.022, 2.4, 67)],
+    tap: [0.2, () => knock(0.06, 480, 280, 0.011, 1.6, 69)],
+    clap: [0.5, () => mixIn(breathy(0.12, 76, () => 1250, (t) => attack(t, 0.001, 0.022), 1), knock(0.1, 300, 150, 0.02, 0.4), 0, 0.5)],
+    jump: [0.26, () => mixIn(whistle(0.17, [[0, 250], [0.17, 560]], [[0, 0], [0.02, 1], [0.17, 0]]), breathy(0.17, 65, (t) => 700 + 5000 * t, (t) => bell(t, 0, 0.05, 0.06, 0.17), 1), 0, 0.5)],
+    land: [0.44, () => knock(0.16, 270, 125, 0.04, 1.8, 66)],
     thud: [0.62, () => mixIn(knock(0.3, 230, 92, 0.08, 2, 57), breathy(0.2, 58, () => 900, (t) => attack(t, 0.004, 0.045), 0.7, 'lp'), 0, 1.1)],
     whoosh: [0.32, () => breathy(0.32, 62, (t) => 420 + 1700 * sin(PI * min(1, t / 0.3)), (t) => bell(t, 0, 0.14, 0.17, 0.32) ** 1.5, 1.5)],
     flutter: [0.32, () => {
@@ -200,7 +201,7 @@
     return q;
   }
 
-  const CALLS = { meow: [0.6, 3], trill: [0.42, 1], purring: [0.55, 1] };
+  const CALLS = { meow: [0.6, 3], trill: [0.42, 1], purring: [0.55, 1], bark: [0.62, 2], whine: [0.36, 1] };
   const ALIAS = { mew: 'meow', growl: 'trill', screech: 'meow' };
   const LOOPS = new Set(['purring']);
   const heard = new Map();
@@ -210,10 +211,14 @@
   async function fetchCalls() {
     const deck = new OfflineAudioContext(1, 1, SR);
     await Promise.all(Object.entries(CALLS).flatMap(([n, [loud, takes]]) => Array.from({ length: takes }, async (_, i) => {
-      try {
-        const file = await fetch(`src/calls/${n}-${i + 1}.ogg`);
+      const read = async (kind) => {
+        const file = await fetch(`src/calls/${n}-${i + 1}.${kind}`);
         if (!file.ok) throw Error(String(file.status));
-        heard.set(n + i, finish((await deck.decodeAudioData(await file.arrayBuffer())).getChannelData(0), loud, LOOPS.has(n)));
+        return deck.decodeAudioData(await file.arrayBuffer());
+      };
+      try {
+        const call = await read('ogg').catch(() => read('mp3')); // macOS before 15.4 cannot play Ogg
+        heard.set(n + i, finish(call.getChannelData(0), loud, LOOPS.has(n)));
       } catch (e) {
         console.error('sound', n, i + 1, e);
       }

@@ -1,3 +1,4 @@
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 // The same picture on both screens. Every cat belongs to whoever leads it: its owner says where it is, the other side only
 // shows that. Such a word is one trip old. Far apart nobody minds, there the other cat is carried on a little by its speed
 // and one's own has no delay. Near each other both sides show both cats as they were one small, agreed delay ago: the same

@@ -1,3 +1,4 @@
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 (function () {
   'use strict';
   const { SIN_E, COS_E, clamp } = window.CatPose;

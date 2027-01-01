@@ -1,3 +1,4 @@
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 // Turns a pointer position into a moving cat. No DOM in here, so a desktop build can reuse it.
 // Lengths are in units (stage px / scale); the floor is foreshortened by SIN_E on the screen's y axis.
 (function () {

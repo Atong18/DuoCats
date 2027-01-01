@@ -1,9 +1,25 @@
 [package]
 name = "duo-cats"
-version = "0.1.0"
+version = "0.2.0"
 description = "DuoCats Core: lightweight two-cat P2P desktop companion"
+authors = ["AT SCIENCE LAB", "Atong18", "DuoCats contributors"]
+license = "PolyForm-Noncommercial-1.0.0"
+repository = "https://github.com/Atong18/DuoCats"
 edition = "2021"
 rust-version = "1.92"
+default-run = "duo-cats"
+
+[lib]
+name = "duo_cats_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "duo-cats"
+path = "src/main.rs"
+
+[[bin]]
+name = "duocats-upgrade-admin"
+path = "src/bin/duocats_upgrade_admin.rs"
 
 [workspace]
 
@@ -20,13 +36,19 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 sha2 = "0.10"
 iroh = "1.7"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSGeometry"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "block2"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEventSource", "CGEventTypes", "CGGeometry", "CGRemoteOperation", "CGWindow"] }
+block2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+webview2-com = "0.39"
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 strip = true

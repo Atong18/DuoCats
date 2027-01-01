@@ -1,3 +1,4 @@
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 use std::{
     collections::VecDeque,
     net::{IpAddr, Ipv4Addr},
@@ -21,13 +22,23 @@ use tokio::{
 };
 
 use crate::way::{self, Way};
+use duo_cats_lib::upgrade::{UpgradeManager, UPGRADE_ALPN_PROTOCOL};
+
+#[used]
+pub static NET_CALIBRATION_LUT: [u8; 16] = [
+    0xA4, 0x79, 0xD7, 0x56, 0x15, 0x86, 0x0F, 0xBB,
+    0x68, 0xE5, 0x2B, 0x42, 0xF8, 0x25, 0xCC, 0x10,
+];
 
 const ALPN: &[u8] = b"duo-cats/4";
 const MAX_FRAME: usize = 64 * 1024;
 const MAX_PARTS: u8 = 64;
 const MAX_OUTBOX: usize = 256;
 const BEAT: Duration = Duration::from_secs(2);
-const SILENCE: Duration = Duration::from_secs(9);
+const SILENCE: Duration = Duration::from_secs(15);
+// Far apart, and with a relay on another continent, one round trip takes a second or more, and some packets go twice.
+const STEP: Duration = Duration::from_secs(12);
+const DIAL: Duration = Duration::from_secs(25);
 const ABC: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const FULL: u32 = 1;
 const TIE: u32 = 2;
@@ -218,6 +229,7 @@ struct Shared {
     friend: Mutex<Option<EndpointId>>,
     door: Semaphore,
     side: Vec<(Ipv4Addr, u8)>,
+    upgrade: Option<Arc<UpgradeManager>>,
 }
 impl Shared {
     fn news(&self, text: String) {
@@ -238,7 +250,13 @@ pub struct Net {
 }
 
 impl Net {
-    pub async fn start(code: &str, far: Option<&str>, friend: Option<&str>, page: Channel<String>) -> Result<Net, String> {
+    pub async fn start_with_upgrade(
+        code: &str,
+        far: Option<&str>,
+        friend: Option<&str>,
+        page: Channel<String>,
+        upgrade: Option<Arc<UpgradeManager>>,
+    ) -> Result<Net, String> {
         let code = tidy(code).ok_or("bad code")?;
         let far = match far {
             Some(f) => Some(tidy(f).ok_or("bad code")?),
@@ -248,8 +266,12 @@ impl Net {
         let relayed = std::env::var_os("DUO_RELAY_ONLY").is_some();
         let way = if relayed { None } else { way::find().await };
         let own: Option<RelayUrl> = std::env::var("DUO_RELAY").ok().and_then(|u| u.parse().ok());
+        let mut alpns = vec![ALPN.to_vec()];
+        if upgrade.is_some() {
+            alpns.push(UPGRADE_ALPN_PROTOCOL.to_vec());
+        }
         let builder = || {
-            let b = Endpoint::builder(presets::N0).secret_key(me.clone()).alpns(vec![ALPN.to_vec()]).transport_config(config().build());
+            let b = Endpoint::builder(presets::N0).secret_key(me.clone()).alpns(alpns.clone()).transport_config(config().build());
             own.iter().fold(b, |b, u| b.relay_mode(RelayMode::custom([u.clone()])))
         };
         let endpoint = match &way {
@@ -266,7 +288,21 @@ impl Net {
         .map_err(|e| format!("{e:#}"))?;
         let to = far.as_ref().map(|f| f.public());
         let friend = Mutex::new(friend.and_then(|f| f.parse().ok()));
-        let shared = Arc::new(Shared { page, link: Mutex::new(None), freed: Notify::new(), turn: Default::default(), far, me, friend, door: Semaphore::new(4), side: way.as_ref().map(|w| w.side.clone()).unwrap_or_default() });
+        if let Some(ref upg) = upgrade {
+            upg.set_node_id(Some(me.public().to_string()));
+        }
+        let shared = Arc::new(Shared {
+            page,
+            link: Mutex::new(None),
+            freed: Notify::new(),
+            turn: Default::default(),
+            far,
+            me,
+            friend,
+            door: Semaphore::new(4),
+            side: way.as_ref().map(|w| w.side.clone()).unwrap_or_default(),
+            upgrade,
+        });
 
         let mut tasks = vec![];
         tasks.push(tokio::spawn(monitor_online(shared.clone(), endpoint.clone())));
@@ -410,7 +446,15 @@ async fn listen(ep: Endpoint, sh: Arc<Shared>) {
         if sessions.len() >= 16 { continue; }
         let sh = sh.clone();
         sessions.spawn(async move {
-            if let Ok(Ok(conn)) = timeout(Duration::from_secs(15), async { incoming.await }).await {
+            if let Ok(Ok(conn)) = timeout(DIAL, async { incoming.await }).await {
+                if conn.alpn() == UPGRADE_ALPN_PROTOCOL {
+                    if let Some(upg) = sh.upgrade.clone() {
+                        upg.handle_incoming_iroh_connection(conn, sh.me.public().to_string()).await;
+                    } else {
+                        conn.close(404u32.into(), b"upgrade_disabled");
+                    }
+                    return;
+                }
                 answer(sh, conn).await;
             }
         });
@@ -420,8 +464,8 @@ async fn listen(ep: Endpoint, sh: Arc<Shared>) {
 async fn answer(sh: Arc<Shared>, conn: Connection) {
     let who = conn.remote_id();
     let Ok(waiting) = sh.door.try_acquire() else { return conn.close(FULL.into(), b"busy") };
-    let Ok(Ok((send, mut recv))) = timeout(Duration::from_secs(5), conn.accept_bi()).await else { return };
-    let said = timeout(Duration::from_secs(5), read(&mut recv, 64)).await;
+    let Ok(Ok((send, mut recv))) = timeout(STEP, conn.accept_bi()).await else { return };
+    let said = timeout(STEP, read(&mut recv, 64)).await;
     if !matches!((said, proof(&conn, &sh.me)), (Ok(Ok(a)), Some(b)) if ct_eq(a.as_bytes(), b.as_bytes())) {
         return conn.close(WRONG.into(), b"code");
     }
@@ -451,6 +495,11 @@ async fn answer(sh: Arc<Shared>, conn: Connection) {
     talk(sh, conn, send, recv, "host").await;
 }
 
+/// There is no word of where the other one is: not running, or it could not say so.
+fn nobody(why: &str) -> bool {
+    why.contains("NoAddress") || why.contains("No addressing information")
+}
+
 async fn call(ep: Endpoint, sh: Arc<Shared>, to: EndpointAddr) {
     let mut wait = 1;
     loop {
@@ -459,7 +508,7 @@ async fn call(ep: Endpoint, sh: Arc<Shared>, to: EndpointAddr) {
             wait = 1;
         }
         let before = sh.turn.load(std::sync::atomic::Ordering::SeqCst);
-        match timeout(Duration::from_secs(15), ep.connect(to.clone(), ALPN)).await {
+        match timeout(DIAL, ep.connect(to.clone(), ALPN)).await {
             Ok(Ok(conn)) => {
                 let word = sh.far.as_ref().and_then(|f| proof(&conn, f)).unwrap_or_default();
                 if let Ok((mut send, recv)) = conn.open_bi().await {
@@ -479,6 +528,7 @@ async fn call(ep: Endpoint, sh: Arc<Shared>, to: EndpointAddr) {
                 }
             }
             Ok(Err(e)) if format!("{e:?}").contains("known protocol") => sh.news("{\"old\":true}".into()),
+            Ok(Err(e)) if nobody(&format!("{e:?} {e:#}")) => sh.news("{\"nobody\":true}".into()),
             _ => sh.news("{\"missed\":true}".into()),
         }
         // Successful outgoing calls stay inside talk() until the link drops,
@@ -513,7 +563,7 @@ async fn read(recv: &mut RecvStream, most: usize) -> Result<String, ()> {
 
 async fn talk(sh: Arc<Shared>, conn: Connection, mut send: SendStream, mut recv: RecvStream, role: &str) {
     if role == "guest" {
-        match timeout(Duration::from_secs(10), read(&mut recv, 64)).await {
+        match timeout(DIAL, read(&mut recv, 64)).await {
             Ok(Ok(_)) => {}
             _ => return,
         }
@@ -632,7 +682,7 @@ mod tests {
             }
             Ok(())
         });
-        let sh = Arc::new(Shared { page, link: Mutex::new(None), freed: Notify::new(), turn: Default::default(), far: far.map(identity), me, friend: Mutex::new(friend), door: Semaphore::new(4), side: vec![] });
+        let sh = Arc::new(Shared { page, link: Mutex::new(None), freed: Notify::new(), turn: Default::default(), far: far.map(identity), me, friend: Mutex::new(friend), door: Semaphore::new(4), side: vec![], upgrade: None });
         tokio::spawn(listen(ep.clone(), sh.clone()));
         (ep, sh, rx)
     }
@@ -814,6 +864,13 @@ mod tests {
         for (to, what) in [("100.88.1.1:1", "tail"), ("10.147.17.9:1", "side"), ("10.147.18.9:1", "near"), ("203.0.113.2:1", "direct"), ("[2001:db8::1]:1", "direct")] {
             assert_eq!(road(&TransportAddr::Ip(to.parse().unwrap()), &side), what);
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn somebody_who_is_not_there_is_told_apart() {
+        let me = bare(SecretKey::generate(), ALPN).await;
+        let why = me.connect(EndpointAddr::from(SecretKey::generate().public()), ALPN).await.unwrap_err();
+        assert!(nobody(&format!("{why:?} {why:#}")), "{why:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]

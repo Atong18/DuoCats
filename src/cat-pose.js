@@ -1,3 +1,4 @@
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 // Poses and skeleton. Body frame: x to the cat's left, y up, z forward. Yaw 0 faces the viewer.
 (function () {
   'use strict';

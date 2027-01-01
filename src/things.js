@@ -1,6 +1,7 @@
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 (function () {
   'use strict';
-  const { W, H, BALL } = window.World;
+  const { W, H, BALL, YARN } = window.World;
   const { sin, cos, PI, hypot, min, max, exp, abs, sign } = Math;
   const { getStroke } = window.PerfectFreehand;
   const { smooth, INK } = window.Bubble;
@@ -10,6 +11,7 @@
   const AMBER = '#f0b63a';
   const LINK = 226;
   const N = 26;
+  const TWIST = [2.5, 3.5, 7, 8, 7, 8, 2.5, 3.5, 2.5, 3.5, 2.5, 8, 2.5, 3.5, 7, 3.5, 2.5, 3.5, 2.5, 14];
   const COAT = ['#0a0a0b', '#f2963a'];
 
   const pen = (pts, size, thin = 0.7) => {
@@ -138,7 +140,7 @@
         bow(g, ...m, 1, flat, 'edge');
         g.strokeStyle = RED; g.lineWidth = thick; g.stroke(line);
         for (const p of loops) g.stroke(p);
-        g.strokeStyle = WINE; g.lineWidth = 1.1; g.setLineDash([2.5, 7]); g.stroke(line); g.setLineDash([]);
+        g.strokeStyle = WINE; g.lineWidth = 1.1; g.setLineDash(TWIST); g.stroke(line); g.setLineDash([]);
         bow(g, ...m, 1, flat, 'fill');
         g.restore();
         return m;
@@ -384,6 +386,87 @@
     };
   }
 
+  // --- The ball of yarn, as it was: amber, wound three ways, a loose end trailing behind.
+  const WOUND = ['M-23 -4C-12 -16 4 -21 17 -17M-23 3C-12 -10 5 -15 21 -11M-22 10C-11 -4 6 -9 23 -5', 'M-8 2C-3 9 -1 16 -1 24M-1 -2C5 6 7 14 7 23M6 -5C12 2 15 10 15 19M13 -7C18 -2 21 4 22 11', 'M-20 13C-15 13 -10 17 -8 23M-15 7C-9 9 -5 15 -4 23'].map((d) => new Path2D(d));
+  function wool(g, k, turn) { // around 0, 0
+    g.save(); g.scale(k, k);
+    g.fillStyle = EDGE; g.beginPath(); g.arc(0, 0, 25.5, 0, 2 * PI); g.fill();
+    g.rotate(turn); g.fillStyle = AMBER; g.beginPath(); g.arc(0, 0, 22, 0, 2 * PI); g.fill();
+    g.save(); g.clip(); g.strokeStyle = '#b97c14'; g.lineWidth = 1.7; g.lineCap = 'round'; for (const p of WOUND) g.stroke(p); g.restore();
+    g.restore();
+  }
+  function yarn() {
+    const string = Array.from({ length: 14 }, () => ({ x: 0, y: -999, px: 0, py: -999 }));
+    let turn = 0, squash = 0, was = null, vz = 0;
+    return {
+      update(dt, x, y, z) {
+        if (!was) { was = { x, y, z }; for (const p of string) { p.x = p.px = x; p.y = p.py = y - z; } }
+        turn += (x - was.x + (y - was.y) * 0.45) / 24;
+        const v = (z - was.z) / max(dt, 0.001);
+        if (vz < -260 && v > vz + 200) squash = min(0.32, -vz / 3600);
+        vz = v; squash *= exp(-dt / 0.07);
+        was = { x, y, z };
+        const damp = exp(-dt * 14);
+        string.forEach((p, i) => { if (!i) return; const vx = (p.x - p.px) * damp, vy = (p.y - p.py) * damp; p.px = p.x; p.py = p.y; p.x += vx; p.y += vy + (z > 6 ? 700 * dt * dt : 0); });
+        string[0].x = x; string[0].y = y - z + 16;
+        for (let n = 0; n < 6; n++) for (let i = 1; i < string.length; i++) {
+          const a = string[i - 1], b = string[i], dx = b.x - a.x, dy = b.y - a.y, d = hypot(dx, dy) || 1;
+          if (d > 8) { const m = (d - 8) / d, q = i === 1 ? 0 : 0.35; a.x += dx * m * q; a.y += dy * m * q; b.x -= dx * m * (1 - q); b.y -= dy * m * (1 - q); }
+        }
+      },
+      floor(g, x, y, z) { const k = exp(-z / 260); g.fillStyle = `rgba(30,40,45,${0.24 * k})`; g.beginPath(); g.ellipse(x + 3, y + 21, 26 * (0.5 + 0.5 * k), 9 * (0.5 + 0.5 * k), 0, 0, 2 * PI); g.fill(); },
+      draw(g, x, y, z) {
+        const s = curve(string.map((p) => [p.x, p.y]));
+        edge(g, s, 9); g.strokeStyle = AMBER; g.lineWidth = 3.4; g.stroke(s);
+        g.save(); g.translate(x, y - z + 22 * squash); g.scale(1 + squash, 1 - squash); wool(g, 26 / 22, turn); g.restore();
+      },
+    };
+  }
+
+  // --- Goals: a red frame leaning back over its net, one at each edge of the screen. Slot 0 keeps the left one.
+  const net = [0, 0];
+  function rink(g, f, show) { // markings under the cats
+    if (show < 0.01) return;
+    const gy = (f.top + H) / 2, cx = (f.l + f.r) / 2;
+    g.save(); g.globalAlpha = show * 0.85; g.strokeStyle = '#fbfcfa'; g.lineWidth = 5; g.lineCap = 'round';
+    g.beginPath(); g.arc(cx, gy, 92, 0, 2 * PI); g.stroke(); g.beginPath(); g.moveTo(cx, f.top); g.lineTo(cx, H); g.stroke();
+    g.fillStyle = '#fbfcfa'; g.beginPath(); g.arc(cx, gy, 9, 0, 2 * PI); g.fill();
+    for (const s of [-1, 1]) { const x = s < 0 ? f.l + YARN.deep : f.r - YARN.deep; g.beginPath(); g.ellipse(x, gy, 78, YARN.half + 26, 0, s < 0 ? -PI / 2 : PI / 2, s < 0 ? PI / 2 : 1.5 * PI); g.stroke(); g.fillStyle = 'rgba(220,52,64,.06)'; g.fill(); }
+    g.restore();
+  }
+  function goals(g, f, show, dt, score, clock, pop) {
+    if (show < 0.01) return;
+    const gy = (f.top + H) / 2, G = YARN.half, back = 1 - (1 - show) ** 3;
+    for (const side of [0, 1]) {
+      const s = side ? -1 : 1, x = (side ? f.r : f.l) + s * (YARN.deep - (1 - back) * 170), bx = (side ? f.r : f.l) - s * ((1 - back) * 170 + 6), up = 74, tilt = -s * 30;
+      net[side] *= exp(-dt / 0.5);
+      const push = -s * net[side] * 26 * (0.7 + 0.3 * sin(clock * 24));
+      const T0 = [x + tilt, gy - G - up], T1 = [x + tilt, gy + G - up], B0 = [x, gy - G], B1 = [x, gy + G], R0 = [bx, gy - G + 14], R1 = [bx, gy + G - 8];
+      g.save(); g.lineCap = g.lineJoin = 'round';
+      // Net: from the frame back to the edge of the screen.
+      const lace = new Path2D(), n = 9;
+      for (let i = 0; i <= n; i++) {
+        const u = i / n, y0 = T0[1] + (T1[1] - T0[1]) * u, y1 = R0[1] + (R1[1] - R0[1]) * u, sag = sin(PI * u);
+        lace.moveTo(T0[0], y0); lace.quadraticCurveTo((T0[0] + bx) / 2 + push * sag, (y0 + y1) / 2 - 8, bx + push * sag, y1);
+      }
+      for (let i = 0; i < 4; i++) { const u = (i + 0.5) / 4; lace.moveTo(T0[0] + (bx - T0[0]) * u, T0[1] + (R0[1] - T0[1]) * u); lace.quadraticCurveTo(T0[0] + (bx - T0[0]) * u + push * 2, gy - up * (1 - u), T1[0] + (bx - T1[0]) * u, T1[1] + (R1[1] - T1[1]) * u); }
+      for (const [A, B, C] of [[B0, T0, R0], [B1, T1, R1]]) for (let i = 1; i < 5; i++) { const u = i / 5; lace.moveTo(A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u); lace.lineTo(C[0], C[1] - 4 + (1 - u) * 6); }
+      g.fillStyle = 'rgba(251,252,250,.34)'; g.beginPath(); for (const p of [T0, B0, R0, R1, B1, T1]) g.lineTo(...p); g.closePath(); g.fill();
+      g.strokeStyle = 'rgba(251,252,250,.95)'; g.lineWidth = 2.6; g.stroke(lace); g.strokeStyle = 'rgba(90,98,95,.4)'; g.lineWidth = 0.9; g.stroke(lace);
+      const frame = new Path2D(); frame.moveTo(...B0); frame.lineTo(...T0); frame.lineTo(...T1); frame.lineTo(...B1);
+      const foot = new Path2D(); foot.moveTo(...B0); foot.lineTo(...R0); foot.moveTo(...B1); foot.lineTo(...R1);
+      edge(g, foot, 9); g.strokeStyle = WINE; g.lineWidth = 4.4; g.stroke(foot);
+      edge(g, frame, 15); g.strokeStyle = RED; g.lineWidth = 9; g.stroke(frame);
+      g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 2; g.beginPath(); g.moveTo(T0[0] - 1.5, T0[1] + 6); g.lineTo(T1[0] - 1.5, T1[1] - 6); g.stroke();
+      // The score of whoever shoots at this goal's keeper stands over the keeper's own end.
+      const big = 1 + 0.5 * pop[side];
+      g.translate(T0[0] + s * 16, T0[1] - 34); g.scale(big, big); g.rotate(-0.05 * s);
+      g.font = '900 46px "Arial Rounded MT Bold", "Trebuchet MS", "Microsoft YaHei UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.strokeStyle = EDGE; g.lineWidth = 11; g.strokeText(score[side], 0, 0); g.fillStyle = COAT[side]; g.fillText(score[side], 0, 0);
+      g.restore();
+    }
+  }
+
   function icon(g, kind, t, hot) {
     g.save();
     g.lineCap = g.lineJoin = 'round';
@@ -397,6 +480,14 @@
       g.strokeStyle = RED; g.lineWidth = 3.9; g.stroke(l);
       bow(g, 0, y(0), 0.74, (y(3) - y(-3)) / 6, 'edge');
       bow(g, 0, y(0), 0.74, (y(3) - y(-3)) / 6, 'fill');
+    } else if (kind === 'yarn') {
+      const q = sin(t * 2.4) * 2;
+      const s = new Path2D(`M2 15C10 23 17 ${14 + q} 25 ${19 + q}`);
+      g.translate(-2, -abs(sin(t * 5)) * 6 * hot);
+      g.strokeStyle = AMBER;
+      g.lineWidth = 3;
+      g.stroke(s);
+      wool(g, 0.86, t * (0.25 + 2.6 * hot));
     } else if (kind === 'set') {
       g.strokeStyle = INK;
       for (const i of [-1, 0, 1]) {
@@ -503,5 +594,5 @@
       },
     };
   }
-  window.Things = { rope, gauge, paper, cloth, icon, shade, puffs, COAT };
+  window.Things = { rope, gauge, paper, cloth, yarn, rink, goals, net, icon, shade, puffs, COAT };
 })();

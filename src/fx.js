@@ -1,3 +1,4 @@
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 // Effects around the cat: sleeping z, hearts, purr waves, stars and the speech bubble.
 (function () {
   'use strict';

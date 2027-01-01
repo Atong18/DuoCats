@@ -2,13 +2,14 @@
 
 ## Scope & Threat Model
 
-**DuoCats Core Edition (`v0.1.0`)** is a lightweight desktop companion and peer-to-peer toy app. Its security design prioritizes three principles: **no silent data collection**, **no remote system control**, and **authenticated, minimal-trust peer connections**.
+**DuoCats Core Edition (`v0.2.0`)** is a lightweight desktop companion and peer-to-peer toy app. Its security design prioritizes three principles: **no silent data collection**, **no remote system control**, and **authenticated, minimal-trust peer connections**.
 
 ### Supported Versions
 
 | Version | Supported |
 |---|---|
-| `0.1.x` (Core Edition) | Yes |
+| `0.2.x` (Core Edition) | Yes |
+| `0.1.x` | No, please update |
 
 ---
 
@@ -41,9 +42,10 @@ Desktop pairing uses [Iroh 1.7.0](https://iroh.computer/) over QUIC with TLS 1.3
 | Cat position, animation state, toy state | **Only to paired peer** | Sent over encrypted Iroh QUIC datagrams/streams (or local `server.mjs` WebSocket in sandbox mode). |
 | IP address / connection endpoint | **Paired peer (and STUN / relay)** | Direct P2P exposes your IP address to your paired peer; relay fallback exposes it only as transport metadata to the relay. |
 | Paper Note text (up to 60 chars) | **Only to paired peer** | Transmitted only when you actively toss a note to your partner. |
-| Display name & chosen cat (`mo` / `nuo`) | **Only to paired peer** | Shared inside the authenticated session. |
+| Display name & chosen look (`mo` / `nuo` / `xian` / `ha` / `sa`) | **Only to paired peer** | Shared inside the authenticated session. |
 | Local profile & pinned peer data | **No** | Stored locally under `%LOCALAPPDATA%\io.github.duocats.app`. |
 | Telemetry / analytics / crash dumps | **No** | Zero tracking SDKs, zero phone-home endpoints. |
+| Diagnostics text | **Only if you paste it somewhere** | Settings → Pair → **复制排查信息** puts a few lines on the clipboard: version, browser engine, graphics chip, screen size, and connection state. No pairing code, name, or address. |
 | STUN discovery packets | **Public STUN servers** | Standard RFC 8489 binding requests to discover your reflexive UDP address/port. |
 
 ---
@@ -54,9 +56,17 @@ The Windows desktop app registers lightweight input hooks solely for local UX be
 
 - **Hotkey detection:** Detects `3× Right Alt` within a short window to cycle between **Stay**, **Work**, and **Hide** modes.
 - **Typing cadence detection (Work mode):** Observes only *timestamps* of key activity so the cat steps aside while you are actively typing. Virtual key values are never logged, buffered, stored, or sent over the network.
-- **Mouse buttons & wheel:** Observes left-button press/release, right-button press, and wheel steps so the cat can tap, push while the left button is held, or climb. Clicks still reach the program underneath, except a right-click on your own cat, which opens its menu.
+- **Mouse buttons & wheel:** Observes left- and middle-button press/release, right-button press, and wheel steps so the cat can tap, push while the left button is held, aim and pounce with the middle one, or climb. Clicks still reach the program underneath, except a right-click on your own cat, which opens its menu.
 - **Window being dragged:** While the left button is held, the app reads the frame rectangle of the window under it, so the cat can push at its edge. It never reads the title, contents, or owning program, does not keep the rectangle, and does not send it: your partner's app only learns that the cat is pushing and where the cat is.
 - **Click-through hit testing:** Checks cursor coordinates against the rendered cat bounds and open menus to toggle `WS_EX_TRANSPARENT`.
+
+## What the Mac App Reads
+
+The Mac app (`app/src/desk_macos.rs`) installs no event tap and no key monitor, and asks for no Accessibility, Input Monitoring, or Screen Recording permission.
+
+- **Keyboard:** the system's running count of key presses, to notice that somebody is typing, and whether Command or Control is down, so that shortcuts do not count. It never asks which key was pressed, with one exception: the state of the right Option key, for the three taps that switch modes.
+- **Mouse:** position, buttons, and the system's count of clicks; scrolling through an AppKit monitor that only reports scroll events.
+- **Window being dragged:** while the left button is held, the list of windows on screen is read once to find the one under the cursor, then only that window's frame. The app uses number, owner process, layer, and frame, never titles or contents, and sends none of it.
 
 ### Intentionally Excluded Capabilities
 
@@ -88,6 +98,7 @@ To keep the attack surface minimal and transparent for open-source users, the fo
 
 - Pairing codes are 12 characters consisting of 11 random symbols plus 1 check symbol (`55` bits of entropy over the 32-symbol alphabet). Treat your pairing code like a private password; rotate it immediately (**Settings → Pair → Renew Code**) if exposed.
 - On Windows, the WebView2 Runtime must be installed locally; DuoCats does not bundle an installer for it.
+- The Mac app is signed locally but not notarized by Apple, so Gatekeeper blocks the first launch until you allow it.
 - Binary releases are unsigned unless built/signed by a distributor, so Windows SmartScreen may show an informational prompt.
 
 ---
@@ -98,7 +109,7 @@ Please **do not** open a public GitHub issue for security vulnerabilities.
 
 Instead, report security issues privately through **GitHub Security Advisories** (`Security → Advisories → Report a vulnerability` in this repository). Include:
 
-- Affected component and version (e.g., `app/src/net.rs`, `server.mjs`, `v0.1.0`).
+- Affected component and version (e.g., `app/src/net.rs`, `server.mjs`, `v0.2.0`).
 - Steps to reproduce or a minimal proof of concept.
 - Potential impact (privacy leak, authentication bypass, denial of service, code execution).
 

@@ -1,5 +1,11 @@
-// Draws the cat with a signed-distance-field shader (WebGL2).
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
+// Draws the animals with a signed-distance-field shader (WebGL2), and with plain shapes wherever that cannot be had.
 // View space: x right, y up the screen, z towards the viewer. 1 unit = 1 CSS px at scale 1.
+//
+// All of them are drawn on one canvas that nobody sees, and copied from there: a canvas that loses its graphics chip shows a
+// sad face, and this one is never on the page. Until the programs are compiled, and while there is no chip, the plain
+// drawing at the end of this file stands in. The programs are compiled beside everything else and only as they are needed:
+// each coat and build has its own, short ones, as a long one keeps a slow computer busy until its graphics are restarted.
 (function () {
   'use strict';
 
@@ -12,43 +18,20 @@
     gl_Position = vec4(p * 2. - 1., 0., 1.);
   }`;
 
-  // Pass 1: march one orthographic ray per pixel. For rays that miss, the smallest distance met
-  // along the way is the 2D distance to the silhouette, which later gives the sticker border.
-  const MARCH = `#version 300 es
-  precision highp float;
+  // What both the shape and the paint have to know. DOG: a snout; CHEEK: round cheeks; HANG: hanging ears; HAIR: on end.
+  const BODY = `
+  precision highp float; precision highp int; precision highp usampler2D; precision highp sampler2DArray;
   uniform vec4 uA[${CAPSULES}], uB[${CAPSULES}];
   uniform vec3 uHead, uSkull;
   uniform mat3 uHeadInv;
   uniform vec3 uEarL, uEarR, uEarRoot;
-  uniform vec4 uEye;       // open, lookX, lookY, mode (0 ring, 1 happy, 2 dizzy, 3 screwed up)
   uniform vec4 uMood;      // hair on end, hissing, cross (lids slant inwards), wide eyes
   uniform vec3 uMelt;      // how far legs melt into the body, into each other, and the head into the neck
-  uniform vec4 uFace;      // mouth open, spinner alpha, spinner phase, spiral phase
-  uniform vec4 uBox;       // left, down, right, up of the cat with some room for its edge
   uniform vec4 uView;      // left, down (units), units per pixel, sin(elevation)
-  uniform vec3 uLight;
-  uniform vec3 uFur, uIris, uSheen;
-  uniform vec3 uStripe, uPale, uFwd, uSide, uUp; // markings, and the body's own directions
-  uniform int uTabby;
-  uniform vec3 uEyeKind;  // 0 ring, 1 ring filled with uWhite, 2 dot with a glint, 4 large and dark in a ring of uWhite, 5 white under a heavy lid; pen width; size
-  uniform vec3 uWhite;
-  uniform vec4 uEarShape; // radius at the root and at the tip, how round the sides are, how flat it is
-  uniform vec4 uSnout;    // y, how far it reaches, radius (0: none), how narrow
-  uniform vec2 uEyeAt;    // azimuth and elevation of the eyes on the skull
-  uniform vec3 uIris2, uThird, uNose; // the second eye, one more colour of the coat, the nose
-  uniform int uCoat;      // which markings, see looks.js
-  uniform float uTongue, uPupil, uFluff;
-  uniform vec4 uInner, uBlush; // colour of the inside of the ears and of the cheeks, and how much of it
-  uniform vec3 uEarFlat;
-  uniform float uRump;
-  uniform vec4 uPuff, uEyeForm; // eyes: wide for their height, slant, how far the lid hangs, a lash
-  uniform vec2 uNoseSize;  // of a cat: width, height
-  uniform vec3 uBead;     // size of a dog's nose, width of its smile; how high a cat's nose sits
-  uniform vec4 uCheek;    // x, y, radius (0: none), depth
-  layout(location = 0) out vec4 outColor;
-  layout(location = 1) out vec4 outGeo;
-
-  const float NEAR = 96., FAR = -96.;
+  uniform vec4 uEarShape;  // radius at the root and at the tip, how round the sides are, how flat it is
+  uniform vec4 uSnout;     // y, how far it reaches, radius, how narrow
+  uniform vec4 uCheek;     // x, y, radius, depth
+  uniform vec3 uBead;      // size of a dog's nose, width of its smile
 
   float smin(float a, float b, float k) {
     float h = max(k - abs(a - b), 0.) / k;
@@ -64,15 +47,6 @@
     vec3 base = vec3(s * uEarRoot.x, uEarRoot.yz);
     vec3 pa = q - base, ba = tip - base;
     float h = clamp(dot(pa, ba) / dot(ba, ba), 0., 1.);
-    if (uEarFlat.x > 0.) { // a flat leaf: two circles, a large one at the root and a small one at the tip, and the straight sides that touch both
-      float len = length(ba); vec3 up = ba / len, fw = vec3(s * uEarFlat.y, 0., 1.); fw = normalize(fw - up * dot(fw, up));
-      vec2 c = vec2(dot(pa, cross(up, fw)), dot(pa, fw) / uEarFlat.x); float x = length(c), y = dot(pa, up);
-      float b = (uEarShape.x - uEarShape.y) / len, a = sqrt(1. - b * b), k = a * y - b * x;
-      vec2 way = k < 0. ? vec2(x, y) : k > a * len ? vec2(x, y - len) : vec2(a, b); // away from the nearest point, which is one unit of distance ...
-      float d = k < 0. ? length(way) - uEarShape.x : k > a * len ? length(way) - uEarShape.y : a * x + b * y - uEarShape.x;
-      way /= max(length(way), 1e-4);
-      return d / max(length(vec2(way.x * length(vec2(c.x, c.y / uEarFlat.x)) / max(x, 1e-3), way.y)), 1.) * .97; // ... only as far as the ear is not flattened
-    }
     vec3 d = pa - ba * h, f = vec3(uEarShape.w, 1., 1.);
     float l = length(d * f);
     return (l - mix(uEarShape.x, uEarShape.y, pow(h, uEarShape.z))) * .84 * l / max(length(d * f * f), 1e-3);
@@ -81,11 +55,12 @@
     float a = length(q / uSkull), b = length(q / (uSkull * uSkull));
     return a * (a - 1.) / max(b, 1e-4);
   }
-  float round3(vec3 q) { // skull with cheeks
-    float d = skull(q);
-    if (uPuff.z > 0.) d = smin(d, length(vec3(abs(q.x) - uPuff.w, (q.y - uPuff.x) * 1.12, q.z - uPuff.y)) - uPuff.z, 4.);
-    return uCheek.z < 1. ? d : smin(d, length(vec3(abs(q.x) - uCheek.x, q.y - uCheek.y, q.z - uCheek.w) * vec3(1., 1.1, 1.)) - uCheek.z, 8.);
-  }
+#if CHEEK
+  float round3(vec3 q) { return smin(skull(q), length(vec3(abs(q.x) - uCheek.x, q.y - uCheek.y, q.z - uCheek.w) * vec3(1., 1.1, 1.)) - uCheek.z, 8.); }
+#else
+  float round3(vec3 q) { return skull(q); }
+#endif
+#if DOG
   float snout(vec3 q) { // a blunt cone in front of the skull
     vec3 a = vec3(q.x * uSnout.w, q.y - uSnout.x, q.z);
     float h = clamp(a.z / uSnout.y, .3, 1.);
@@ -93,47 +68,109 @@
   }
   vec3 noseAt() { return vec3(0., uSnout.x + uSnout.z * .5, uSnout.y + uSnout.z * .84); }
   float nose(vec3 q) { vec3 d = (q - noseAt()) / uBead.x; d.y += abs(d.x) * .16; return (length(d / vec3(3.9, 2.9, 2.7)) - 1.) * 2.7 * uBead.x; }
+#endif
+`;
+
+  // Pass 1: march one orthographic ray per pixel. For rays that miss, the smallest distance met along the way is the 2D
+  // distance to the silhouette, which later gives the sticker border. Out comes how near to the viewer the surface is, the
+  // distance (0: hit) and how much shadow lies there. One loop, one place where the shape is asked for: what is written
+  // here twice is also compiled twice.
+  const MARCH = `
+  uniform vec4 uBox;       // left, down, right, up of the cat with some room for its edge
+  uniform vec3 uLight, uSide, uUp;
+  uniform float uRump;
+  out uvec2 outGeo;
+  const float NEAR = 96., FAR = -96.;
+#if HAIR
   // Hair on end: locks of uneven length that lean backwards. s: along the body, w: around it.
   float lock(float s, float w, float size) {
     float k = floor(s / size), f = s / size - k, row = floor(w + .5);
     float tip = f < .7 ? f / .7 : (1. - f) / .3, tall = .55 + .45 * fract(sin(k * 12.98 + row * 4.1) * 43.7);
     return tip * tip * tall * (.55 + .45 * cos((w - row) * 6.283));
   }
+#endif
   float map(vec3 p) {
     float torso = smin(smin(cap(p, 0), cap(p, 1), 9.), cap(p, 22), 12.);
     float legs = 1e3;
-    for (int i = 0; i < 4; i++) {
-      float l = smin(cap(p, 2 + i * 3), cap(p, 3 + i * 3), 5.);
-      legs = smin(legs, smin(l, cap(p, 4 + i * 3), 5.), uMelt.y);
-    }
+    for (int i = 2; i < 14; i += 3) legs = smin(legs, smin(smin(cap(p, i), cap(p, i + 1), 5.), cap(p, i + 2), 5.), uMelt.y);
     float tail = 1e3;
-    for (int i = 14; i < 22; i++) tail = min(tail, cap(p, i));
-    if (uFluff > 0.) { float w = sin(p.x * .62 + p.y * .3) * sin(p.y * .58 - p.x * .22 + p.z * .3); torso -= uFluff * w; tail -= uFluff * w; }
-    if (uMood.x > .02) {
-      if (torso < 14.) { // only along the back
-        vec3 a = uA[0].xyz, ba = uB[0].xyz - a; float l = length(ba), s = dot(p - a, ba) / max(l, 1.);
-        vec3 o = p - a - ba * clamp(s / l, 0., 1.); float up = dot(o, uUp) / max(length(o), 1.);
-        torso = (torso - uMood.x * smoothstep(.1, .75, up) * (1. + 8.5 * lock(60. - s, dot(o, uSide) / 9., 8.2)));
-      }
-      if (tail < 14.) {
-        float best = 1e3, s = 0.; vec3 ax = vec3(1., 0., 0.);
-        for (int i = 14; i < 22; i++) { float d = cap(p, i); if (d < best) { best = d; vec3 ba = uB[i].xyz - uA[i].xyz; float l = max(length(ba), .1); ax = ba / l; s = float(i - 14) * l + clamp(dot(p - uA[i].xyz, ax), 0., l); } }
-        tail = (tail - uMood.x * (.8 + 7. * lock(s + 40., p.z / 8., 7.4)));
-      }
+#if HAIR
+    float s2 = 0.;
+    for (int i = 14; i < 22; i++) { float d = cap(p, i); if (d < tail) { tail = d; vec3 ba = uB[i].xyz - uA[i].xyz; float l = max(length(ba), .1); s2 = float(i - 14) * l + clamp(dot(p - uA[i].xyz, ba / l), 0., l); } }
+    if (torso < 14.) { // only along the back
+      vec3 a = uA[0].xyz, ba = uB[0].xyz - a; float l = length(ba), s = dot(p - a, ba) / max(l, 1.);
+      vec3 o = p - a - ba * clamp(s / l, 0., 1.); float up = dot(o, uUp) / max(length(o), 1.);
+      torso -= uMood.x * smoothstep(.1, .75, up) * (1. + 8.5 * lock(60. - s, dot(o, uSide) / 9., 8.2));
     }
+    if (tail < 14.) tail -= uMood.x * (.8 + 7. * lock(s2 + 40., p.z / 8., 7.4));
+#else
+    for (int i = 14; i < 22; i++) tail = min(tail, cap(p, i));
+#endif
     vec3 q = uHeadInv * (p - uHead);
-    float head = smin(round3(q), min(ear(q, uEarL), ear(q, uEarR)), uEarShape.w > 1.2 ? 2. : uEarFlat.x > 0. ? uEarFlat.z : 5.);
-    if (uFluff > .6) head -= uFluff * .8 * smoothstep(2., -8., q.y) * smoothstep(14., 4., q.z) * sin(q.y * .55 + q.z * .2);
-    if (uSnout.z > .5) head = min(smin(head, snout(q), 6.), nose(q));
+    float head = smin(round3(q), min(ear(q, uEarL), ear(q, uEarR)), HANG == 1 ? 2. : 5.);
+#if DOG
+    head = min(smin(head, snout(q), 6.), nose(q));
+#endif
     return min(min(smin(torso, legs, uMelt.x), smin(torso, tail, uRump)), smin(torso, head, uMelt.z));
   }
+  void main() {
+    vec2 v = uView.xy + gl_FragCoord.xy * uView.z;
+    float s = uView.w, c = sqrt(1. - s * s);
+    vec3 ground = vec3(v, -v.y / s * c); // the point of the ground plane under this pixel
+    bool shaded = v.y < 44. && v.y > -46. && abs(ground.z) <= 110.;
+    bool outside = any(lessThan(v, uBox.xy)) || any(greaterThan(v, uBox.zw)); // nothing here but perhaps its shadow
+    // work 0: along the ray; 1: the closest approach is made sharper, one side and then the other; 2: from the ground to the light.
+    int work = outside ? 2 : 0, n = 0;
+    float z = NEAR, best = 1e3, bestZ = 0., w = 0., a = 0., res = 1., t = 1.5;
+    // Spikes are steeper than a distance may be, so the ray goes in smaller steps past them.
+    float pace = HAIR == 1 ? .5 : .82;
+    bool hit = false;
+    if (!(outside && !shaded)) for (int i = 0; i < 124; i++) {
+      vec3 p = work == 0 ? vec3(v, z) : work == 1 ? vec3(v, bestZ + ((n & 1) == 0 ? w : -w)) : ground + uLight * t;
+      float d = map(p);
+      if (work == 0) {
+        if (d < best) { best = d; bestZ = z; }
+        if (d < .03) { hit = true; break; }
+        z -= d * pace; n++;
+        if (z < FAR || n >= 96) { if (best < 9.) { work = 1; n = 0; w = best * .6; } else if (shaded) { work = 2; n = 0; } else break; }
+      } else if (work == 1) {
+        if ((n & 1) == 0) a = d;
+        else { if (a < best) { best = a; bestZ += w; } else if (d < best) { best = d; bestZ -= w; } w *= .5; }
+        n++;
+        if (n >= 10) { if (best > .5 && shaded) { work = 2; n = 0; } else break; }
+      } else {
+        res = min(res, .5 + d / (5. + t * .42)); n++;
+        if (res <= 0. || t > 90. || n >= 18) break;
+        t += clamp(d, 2.5, 14.);
+      }
+    }
+    res = clamp(res, 0., 1.);
+    float dark = hit || !outside && best <= .5 ? 1. : 1. - res * res * (3. - 2. * res);
+    outGeo = uvec2(floatBitsToUint(z), packHalf2x16(vec2(hit ? 0. : max(outside ? 12. : best, .001), dark)));
+  }`;
 
-  // Which part a surface point belongs to: 0 torso, 1 head, 2-5 legs, 6 tail.
-  float part(vec3 p) {
+  // Pass 2: the coat and the face, once for each point that was hit. Out come the colour and which part it belongs to:
+  // 0 torso, 1 head, 2-5 legs, 6 tail.
+  const PAINT = `
+  uniform usampler2D uGeo;
+  uniform vec4 uEye;       // open, lookX, lookY, mode (0 ring, 1 happy, 2 dizzy, 3 screwed up)
+  uniform vec4 uFace;      // mouth open, spinner alpha, spinner phase, spiral phase
+  uniform vec3 uFur, uIris, uIris2, uStripe, uPale, uWhite, uNose;
+  uniform vec3 uFwd, uSide, uUp; // the body's own directions
+  uniform vec3 uEyeKind;   // 0 ring, 3 ring on black of its own; pen width; size
+  uniform vec2 uEyeAt;     // azimuth and elevation of the eyes on the skull
+  uniform vec3 uEarFlat;
+  uniform float uTongue;
+  uniform sampler2DArray uSkin; // a painted coat, see skins.js
+  uniform float uSkinned;  // how blurred it is to be read at this size
+  out vec4 outColor;
+
+  float part(vec3 p, vec3 q) {
     float best = min(min(cap(p, 0), cap(p, 1)), cap(p, 22)), id = 0.;
-    vec3 q = uHeadInv * (p - uHead);
     float d = min(round3(q), min(ear(q, uEarL), ear(q, uEarR)));
-    if (uSnout.z > .5) d = min(d, snout(q));
+#if DOG
+    d = min(d, snout(q));
+#endif
     if (d < best) { best = d; id = 1.; }
     for (int i = 2; i < 22; i++) {
       d = cap(p, i);
@@ -141,120 +178,95 @@
     }
     return id;
   }
-
   float line(float d) { return clamp(.5 - d / uView.z, 0., 1.); }
-  float inner(vec3 q, vec3 tip) { // the inside of a standing ear
-    float side = sign(tip.x);
-    vec3 pa = q - vec3(side * uEarRoot.x, uEarRoot.yz), ba = tip - vec3(side * uEarRoot.x, uEarRoot.yz);
-    float len = length(ba), h = dot(pa, ba) / dot(ba, ba), r = mix(uEarShape.x, uEarShape.y, pow(clamp(h, 0., 1.), uEarShape.z));
-    vec3 d = pa - ba * h, up = ba / len, fw = vec3(side * .3, 0., 1.); fw = normalize(fw - up * dot(fw, up));
-    float a = abs(dot(d, cross(up, fw))), y = h * len, wide = r * .74, high = .8 * len;
-    float tri = (a / wide + (y - .16 * len) / high - 1.) / length(vec2(1. / wide, 1. / high)); // two slanting sides
-    return max(length(max(vec2(tri + 1.6, .2 * len - y + 1.6 - a * .22), 0.)) - 1.6 + min(max(tri + 1.6, .2 * len - y + 1.6 - a * .22), 0.), r * .2 - dot(d, fw));
-  }
-  float blob(vec2 v, vec2 at, vec2 size) { return (length((v - at) / size) - 1.) * min(size.x, size.y); }
-
-  // The painted coat at this point.
-
-  // Flat markings of the other coats. On the head: s in skull radii and t, the way around it (0 the face, 1.57 the side);
-  // on the body: along it in units, around it in radii.
-  vec3 markings(vec3 p, vec3 q, float id) {
-    float ears = min(ear(q, uEarL), ear(q, uEarR));
-    if (id == 1.) {
-      vec3 s = q / uSkull; float x = abs(s.x), y = s.y, t = atan(x, s.z), U = uSkull.y * .8; bool isEar = uEarShape.z < .9 ? ears < 1.5 : ears < round3(q) - .4; // hanging ears lie on the head
-      bool muzzle = uSnout.z > .5 && snout(q) < round3(q) - .2;
-      if (uCoat == 4) { // dark in the middle of the face
-        float d = length(vec2(s.x * .92, (s.y + .3) * .86));
-        return mix(uFur, uStripe, isEar ? 1. : q.z > -4. ? line((d - .62) * 17.) : 0.);
-      }
-      if (uCoat == 5) { // shiba: pale cheeks, muzzle and two dots over the eyes
-        if (isEar) return uFur;
-        float low = max(s.y + .16 - .5 * smoothstep(.34, .95, x), (-2. - q.z) / 17. + .55 * s.y + .16), dots = blob(vec2(x, s.y), vec2(.33, .42), vec2(.13, .09)) + step(q.z, 0.);
-        return mix(uFur, uPale, muzzle ? line((s.y - .02) * 17.) : line(min(low, dots) * 17.));
-      }
-      if (uCoat == 6) { // corgi: a blaze that widens into a white muzzle and chin, and two white brows
-        if (isEar) return uFur;
-        float blaze = x - .12 - .05 * smoothstep(.2, .8, y) - .62 * smoothstep(.2, -.46, y), chin = y + .47 + .3 * smoothstep(.8, 1.4, t);
-        vec2 b = vec2(x - .37, y - .3); b = vec2(b.x * .97 - b.y * .24, b.y * .97 + b.x * .24);
-        return muzzle ? uPale : mix(uFur, uPale, line(min(min(max(blaze, -s.z), chin), blob(b, vec2(0.), vec2(.15, .1)) + step(q.z, 0.)) * U));
-      }
-      if (uCoat == 7) { // husky: a white heart of a face under a dark cap
-        if (isEar) return uFur;
-        float heart = mix(-.1, .37, smoothstep(.02, .3, t)) - .62 * smoothstep(.62, 1.35, t);
-        float brow = blob(vec2(x, y), vec2(.36, .5), vec2(.13, .085)) + step(q.z, 0.);
-        return muzzle ? mix(uFur, uPale, line(max(y + .14, .0) * U - x * 26. + 1.)) : mix(uFur, uPale, line(min(y - heart, brow) * U));
-      }
-      if (uCoat == 8) { // golden: paler towards the muzzle and the chin
-        if (isEar) return uStripe;
-        return mix(uFur, uPale, muzzle ? 1. : smoothstep(.12, -.12, y + .3 * smoothstep(.45, 1.15, t) + .12));
-      }
-      if (uCoat == 12) return mix(uFur, uPale, isEar ? .5 : smoothstep(-.45, -.95, y) * .9);
-      return uFur;
-    }
-    if (id == 6.) {
-      float best = 1e3, at = 0.;
-      for (int i = 14; i < 22; i++) { float d = cap(p, i); if (d < best) { best = d; vec3 ba = uB[i].xyz - uA[i].xyz; at = (float(i - 14) + clamp(dot(p - uA[i].xyz, ba) / max(dot(ba, ba), .01), 0., 1.)) / 8.; } }
-      if (uCoat == 4) return uStripe;
-      if (uCoat == 5 || uCoat == 7) return mix(uFur, uPale, smoothstep(.62, .64, at));
-      if (uCoat == 6) return uFur;
-      if (uCoat == 8) return mix(uFur, uPale, smoothstep(.35, .95, at));
-      if (uCoat == 12) return mix(uFur, uPale, smoothstep(.5, 1., at) * .8);
-      return uFur;
-    }
-    if (id > 1.) {
-      int leg = 2 + (int(id) - 2) * 3; bool front = id < 3.5;
-      float high = cap(p, leg) - min(cap(p, leg + 1), cap(p, leg + 2)); // above 0: below the elbow
-      float foot = cap(p, leg + 2) - min(cap(p, leg), cap(p, leg + 1));
-      if (uCoat == 4) return mix(uFur, uStripe, line(1. - high));
-      if (uCoat == 5) return mix(uFur, uPale, line(foot + 1.4));
-      if (uCoat == 6 || uCoat == 7) return front ? uPale : mix(uFur, uPale, line(-high + 1.));
-      if (uCoat == 8) return mix(uFur, uPale, smoothstep(2., -3., foot) * .8);
-      return uFur;
-    }
-    vec3 a = uA[0].xyz, ba = uB[0].xyz - a; float len = length(ba), s = dot(p - a, ba) / max(len, .1);
-    vec3 o = p - a - ba * clamp(s / max(len, .1), 0., 1.); float r = mix(uA[0].w, uB[0].w, clamp(s / max(len, .1), 0., 1.)), up = dot(o, uUp) / r, side = dot(o, uSide) / r;
-    float chest = dot(p - uB[0].xyz, uFwd) / uB[0].w;
-    if (uCoat == 5) return mix(uFur, uPale, max(line((up + .72) * r), smoothstep(.58, .64, chest) * line((up - .3) * r)));
-    if (uCoat == 6) return mix(uFur, uPale, max(line((up + .42) * r), line((.34 - chest + .3 * max(up, 0.)) * uB[0].w)));
-    if (uCoat == 7) return mix(uFur, uPale, max(line((up + .3) * r), line((.42 - chest + .5 * max(up, 0.)) * uB[0].w)));
-    if (uCoat == 8) return mix(uFur, uPale, max(smoothstep(-.3, -.7, up), smoothstep(.3, .75, chest) * smoothstep(.9, .3, up)));
-    if (uCoat == 12) return mix(uFur, uPale, smoothstep(.1, -.8, up) * .9);
-    return uFur;
-  }
-
-  // The ginger's: uTabby says which: 1 brow, 2 back, 4 tail, 8 muzzle, 16 belly and feet, 32 nose.
-  bool has(int bit) { return (uTabby & bit) > 0; }
-  vec3 tabby(vec3 p, vec3 q, float id) {
+#if COAT == 1
+  // The ginger's: a mark on the brow, three bars over the back, rings on the tail.
+  vec3 coat(vec3 p, vec3 q, float id) {
     if (id == 1.) {
       vec3 s = q / uSkull;
-      if (has(8) && q.z > 0. && min(length(vec2((abs(s.x) - .16) / .27, (s.y + .55) / .27)), 9.) < 1.) return uPale;
-      if (has(1) && s.y > .42 && q.z > -7. && min(ear(q, uEarL), ear(q, uEarR)) > 1.2) {
+      if (s.y > .42 && q.z > -7. && min(ear(q, uEarL), ear(q, uEarR)) > 1.2) {
         float x = abs(q.x), top = smoothstep(.42, .68, s.y);
         if (x < 1.5 * top || abs(x - 5.6) < 1.4 * top * step(.5, s.y)) return uStripe;
       }
       return uFur;
     }
     if (id == 6.) {
-      if (!has(4)) return uFur;
       float best = 1e3; int k = 14;
       for (int i = 14; i < 22; i++) { float d = cap(p, i); if (d < best) { best = d; k = i; } }
       return k == 17 || k == 19 || k == 21 ? uStripe : uFur;
     }
-    if (id > 1.) {
-      int leg = 2 + (int(id) - 2) * 3;
-      return has(16) && cap(p, leg + 2) < min(cap(p, leg), cap(p, leg + 1)) - .6 ? uPale : uFur;
-    }
+    if (id > 1.) return uFur;
     vec3 a = uA[0].xyz, ba = uB[0].xyz - a;
     float len = length(ba), h = dot(p - a, ba) / max(dot(ba, ba), 1e-4), r = mix(uA[0].w, uB[0].w, clamp(h, 0., 1.));
     vec3 out3 = p - a - ba * clamp(h, 0., 1.);
     float up = dot(out3, uUp) / r;
-    if (has(16) && dot(p - uB[0].xyz, uFwd) > uB[0].w * .62 && up < .3) return uPale;
-    if (!has(2)) return uFur;
     float along = h * len; // three bars over the back
     for (int i = 0; i < 3; i++) if (abs(along - (float(i) * 9.5 - 5.)) < 2.1 * smoothstep(.28, .8, up)) return uStripe;
     return uFur;
   }
-
+#elif COAT == 4
+  vec3 coat(vec3 p, vec3 q, float id) { // dark in the middle of the face, on the ears, the feet and the tail
+    if (id == 1.) {
+      vec3 s = q / uSkull; float ears = min(ear(q, uEarL), ear(q, uEarR)), d = length(vec2(s.x * .92, (s.y + .3) * .86));
+      return mix(uFur, uStripe, ears < skull(q) - .4 ? 1. : q.z > -4. ? line((d - .62) * 17.) : 0.);
+    }
+    if (id == 6.) return uStripe;
+    if (id > 1.) { int leg = 2 + (int(id) - 2) * 3; return mix(uFur, uStripe, line(1. - cap(p, leg) + min(cap(p, leg + 1), cap(p, leg + 2)))); }
+    return uFur;
+  }
+#elif COAT == 5
+  float blob(vec2 v, vec2 at, vec2 size) { return (length((v - at) / size) - 1.) * min(size.x, size.y); }
+  vec3 coat(vec3 p, vec3 q, float id) { // pale cheeks, muzzle, belly and feet, and two dots over the eyes
+    if (id == 1.) {
+      vec3 s = q / uSkull; float x = abs(s.x), d = round3(q); bool muzzle = snout(q) < d - .2;
+      if (min(ear(q, uEarL), ear(q, uEarR)) < d - .4) return uFur;
+      float low = max(s.y + .16 - .5 * smoothstep(.34, .95, x), (-2. - q.z) / 17. + .55 * s.y + .16), dots = blob(vec2(x, s.y), vec2(.33, .42), vec2(.13, .09)) + step(q.z, 0.);
+      return mix(uFur, uPale, muzzle ? line((s.y - .02) * 17.) : line(min(low, dots) * 17.));
+    }
+    if (id == 6.) {
+      float best = 1e3, at = 0.;
+      for (int i = 14; i < 22; i++) { float d = cap(p, i); if (d < best) { best = d; vec3 ba = uB[i].xyz - uA[i].xyz; at = (float(i - 14) + clamp(dot(p - uA[i].xyz, ba) / max(dot(ba, ba), .01), 0., 1.)) / 8.; } }
+      return mix(uFur, uPale, smoothstep(.62, .64, at));
+    }
+    if (id > 1.) { int leg = 2 + (int(id) - 2) * 3; return mix(uFur, uPale, line(cap(p, leg + 2) - min(cap(p, leg), cap(p, leg + 1)) + 1.4)); }
+    vec3 a = uA[0].xyz, ba = uB[0].xyz - a; float len = length(ba), s = dot(p - a, ba) / max(len, .1);
+    vec3 o = p - a - ba * clamp(s / max(len, .1), 0., 1.); float r = mix(uA[0].w, uB[0].w, clamp(s / max(len, .1), 0., 1.)), up = dot(o, uUp) / r;
+    float chest = dot(p - uB[0].xyz, uFwd) / uB[0].w;
+    return mix(uFur, uPale, max(line((up + .72) * r), smoothstep(.58, .64, chest) * line((up - .3) * r)));
+  }
+#elif COAT == 9
+  vec3 coat(vec3 p, vec3 q, float id) {
+    if (id == 1.) {
+      vec3 n = normalize(q / uSkull);
+      vec2 way = normalize(n.xy + vec2(1e-5, 0.)) * acos(clamp(n.z, -1., 1.)) / 6.28319;
+      vec3 head = textureLod(uSkin, vec3(.5 + way.x, .5 - way.y, 0.), uSkinned).rgb;
+      float l = ear(q, uEarL), r = ear(q, uEarR); bool leaf = uEarShape.z > .9;
+      if (min(l, r) < (leaf ? round3(q) + 1.5 : min(.8, round3(q) - .3))) {
+        vec3 tip = l < r ? uEarL : uEarR; float s = sign(tip.x);
+        vec3 base = vec3(s * uEarRoot.x, uEarRoot.yz), ba = tip - base, pa = q - base, up = normalize(ba), fw = vec3(s * uEarFlat.y, 0., 1.); fw = normalize(fw - up * dot(fw, up));
+        float h = clamp(dot(pa, ba) / dot(ba, ba), 0., 1.), across = clamp(dot(pa - ba * h, cross(up, fw)) * s / (mix(uEarShape.x, uEarShape.y, h) * 1.06), -1., 1.);
+        vec3 col = textureLod(uSkin, vec3((clamp(across * .5 + .5, .02, .98) + step(0., s)) * .5, (1. - clamp(h, .02, .98) + (dot(pa - ba * h, fw) > 0. ? 0. : 1.)) * .5, 2.), uSkinned - 1.).rgb;
+        return leaf ? mix(head, col, line((.1 - h) * 24.) * line(min(l, r) - round3(q))) : col;
+      }
+      return head;
+    }
+    vec3 a = uA[0].xyz, ba = uB[0].xyz - a; float len = max(length(ba), .1), s = dot(p - a, ba) / len;
+    vec3 o = p - a - ba * clamp(s / len, 0., 1.);
+    float u = s < 0. ? .25 + .25 * max(s / uA[0].w, -1.) : s > len ? .75 + .25 * min((s - len) / uB[0].w, 1.) : .25 + .5 * s / len, v = atan(dot(o, uSide), dot(o, uUp)) / 6.28319;
+    vec3 body = textureLod(uSkin, vec3(u, .5 - v, 1.), uSkinned).rgb;
+    if (id < 2.) return body;
+    int n0 = id == 6. ? 14 : 2 + (int(id) - 2) * 3, n = id == 6. ? 8 : 3; float best = 1e3, at = 0., turn = 0.;
+    for (int i = 0; i < n; i++) {
+      float d = cap(p, n0 + i);
+      if (d < best) { best = d; vec3 b2 = uB[n0 + i].xyz - uA[n0 + i].xyz, pa = p - uA[n0 + i].xyz; float h = clamp(dot(pa, b2) / max(dot(b2, b2), .01), 0., 1.); at = (float(i) + h) / float(n); vec3 q2 = pa - b2 * h; turn = dot(q2, uSide) / max(length(q2), .1); }
+    }
+    vec3 limb = textureLod(uSkin, vec3(clamp(at, .01, .99), ((id == 6. ? 0. : id < 3.5 ? 1. : 2.) + .5 + turn * .45) * .25, 3.), uSkinned).rgb;
+    float away = min(min(cap(p, 0), cap(p, 1)), cap(p, 22)) - best; // 0 where it leaves the body
+    return mix(body, limb, line((id == 6. ? .6 : 3.) - away));
+  }
+#else
+  vec3 coat(vec3 p, vec3 q, float id) { return uFur; }
+#endif
 
   // Flat coordinates (in units) around a point of the skull given by azimuth and elevation.
   // Measured on screen and only squeezed sideways as the spot turns away, so features stay upright like ink on a sticker.
@@ -276,16 +288,17 @@
   }
   // Where the mouth is: on the face, or below the tip of the snout.
   bool lips(vec3 q, out vec2 e) {
-    if (uSnout.z < .5) return decal(q, uEye.y * .5, -.5, e);
+#if DOG
     bool ok = spot(q, vec3(0., uSnout.x - uSnout.z * .27, uSnout.y + uSnout.z * .92), vec3(0., -.12, 1.), e);
     e.y += 1.2;
     return ok;
+#else
+    return decal(q, uEye.y * .5, -.5, e);
+#endif
   }
-
   vec3 face(vec3 q, vec3 col) {
     vec2 e;
-    if (uBlush.a > 0.) for (int s = -1; s <= 1; s += 2) if (decal(q, (uEyeAt.x + .29) * float(s) + uEye.y * .6, uEyeAt.y - .3, e)) col = mix(col, uBlush.rgb, uBlush.a * (1. - smoothstep(.45, 1., length(e / vec2(4.6, 2.9)))));
-    if (skull(q) < 2.4 + max(0., uMelt.z - 10.) * .6 + uPuff.z * .4) for (int s = -1; s <= 1; s += 2) {
+    if (skull(q) < 2.4 + max(0., uMelt.z - 10.) * .6) for (int s = -1; s <= 1; s += 2) {
       if (!decal(q, uEyeAt.x * float(s) + uEye.y, uEyeAt.y + uEye.z, e)) continue;
       vec3 iris = s < 0 ? uIris2 : uIris;
       float open = uEye.x, a = 0.;
@@ -306,29 +319,12 @@
         float l = max(length(g), 1e-3);
         float grad = max(length(vec2(g.x, g.y / open) / l), .2), R = 4.4 * uEyeKind.z * (1. + .24 * uMood.w);
         float lid = uMood.z > .02 ? (e.y - mix(6., .9, uMood.z) + e.x * float(s) * -.55 * uMood.z) * .87 : -9.; // slants down towards the nose
-        if (uEyeKind.x > 3.5) { // with a drawn upper lid: 4 a dark eye in a ring of colour, 5 a white one with a large pupil
-          float c = cos(uEyeForm.y * float(s)), k = sin(uEyeForm.y * float(s)); vec2 f = vec2(e.x * c + e.y * k, e.y * c - e.x * k), n = f / vec2(uEyeForm.x, open);
-          float m = max(length(n), 1e-3), slope = max(length(vec2(n.x / uEyeForm.x, n.y / open) / m), .2), out2 = n.x * float(s) / R;
-          float cut = f.y - R * mix(1.4 - uEyeForm.z * 1.6, 1.4, uMood.w), seen = lid > -8. ? line(lid) : 1., ball = max((m - R) / slope, cut), pen = uEyeKind.y * mix(.75, 1.7, smoothstep(-.3, .8, n.y / R));
-          float edge = max((m - R) / slope - pen, cut - pen);
-          if (uEyeForm.w > 0.) { vec2 w = f - vec2(float(s) * R * .82 * uEyeForm.x, R * .5); float a2 = clamp(w.x * float(s), 0., 2.6 * uEyeForm.w); edge = min(edge, length(w - vec2(a2 * float(s), a2 * .75)) - .75 + a2 * .16); }
-          col = mix(col, iris, line(edge) * seen);
-          if (uEyeKind.x > 4.5) {
-            vec2 b = f - vec2(-float(s) * .14, .02) * R;
-            col = mix(col, uWhite, line(ball) * seen); col = mix(col, iris, line(max(length(b / vec2(1., open)) - R * uPupil * (1. - .25 * uMood.w), cut)) * seen);
-          } else { col = mix(col, uWhite, line(ball + .15) * seen); col = mix(col, iris, line(max((m - R * uPupil * (1. - .4 * uMood.w)) / slope, cut)) * seen); }
-          if (open > .5) { float g2 = uEyeKind.x > 4.5 ? .24 : .27; col = mix(col, vec3(1.), min(line(max(length(e - vec2(-.24, .3 * open) * R) - g2 * R, cut)), seen)); col = mix(col, vec3(1.), line(length(e - vec2(.3, -.34 * open) * R) - .12 * R)); }
-        } else if (uEyeKind.x > 2.5) { // 3: the black cat's eye on a coat of any colour, a thin ring on black of its own
+        if (uEyeKind.x > 2.5) { // 3: the black cat's eye on a coat of any colour, a thin ring on black of its own
           float seen = lid > -8. ? line(lid) : 1.;
           col = mix(col, vec3(.043, .04, .043), min(line((l - R) / grad - uEyeKind.y - .55), seen));
           col = mix(col, uWhite, min(line(abs(l - R) / grad - uEyeKind.y), seen));
           if (uMood.w > .3) col = mix(col, uWhite, line((l - 1.5) / grad));
-        } else if (uEyeKind.x > 1.5) {
-          a = line((l - R) / grad);
-          if (lid > -8.) a = min(a, line(lid)); col = mix(col, iris, a); a = 0.;
-          if (open > .5) { col = mix(col, uWhite, line(length(e - vec2(-1.2, 1.6 * open) * uEyeKind.z) - 1.25 * uEyeKind.z)); col = mix(col, uWhite, line(length(e - vec2(1.5, -1.5 * open) * uEyeKind.z) - .6 * uEyeKind.z)); }
         } else {
-          if (uEyeKind.x > .5) { col = mix(col, uWhite, line((l - R) / grad)); }
           a = line(max(abs(l - R) / grad - uEyeKind.y, lid));
           if (uMood.z > .02) a = max(a, line(max(abs(lid) - uEyeKind.y, (l - R) / grad - uEyeKind.y)));
           if (uMood.w > .3) a = max(a, line((l - 1.5) / grad)); // a small pupil: startled
@@ -336,7 +332,8 @@
       }
       col = mix(col, iris, a);
     }
-    if (uSnout.z > .5) { // a wet nose, and a mouth that always smiles a little
+#if DOG
+    { // a wet nose, and a mouth that always smiles a little
       if (spot(q, vec3(0., uSnout.x - uSnout.z * .27, uSnout.y + uSnout.z * .92), vec3(0., -.1, 1.), e) && uBead.y > .05 && uFace.x < .1 && uMood.y < .05) {
         vec2 t = vec2(abs(e.x), e.y - .4 + (uBead.x - 1.) * 1.2) / uBead.y;
         col = mix(col, uNose, line((max(abs(length(t - vec2(2.5, 1.)) - 2.5) - .5 / uBead.y, t.y - 1.)) * uBead.y));
@@ -347,13 +344,8 @@
       }
       col = mix(col, uNose, line(nose(q) - .15));
       col = mix(col, vec3(1.), .75 * line(length((q - noseAt() - vec3(-1.1, 1.3, 2.)).xy) - .75) * step(nose(q), .3));
-    } else if ((uTabby & 32) > 0 && decal(q, uEye.y * .5, uBead.z, e)) { // nose and a short lip line
-      vec2 t = vec2(abs(e.x), e.y) / uNoseSize; t.y += (uNoseSize.y - 1.) * .4;
-      float tri2 = max(dot(t - vec2(2.5, 1.), normalize(vec2(1.6, -2.3))), t.y - 1.3) - .5;
-      col = mix(col, uNose, line(tri2));
-      t = vec2(abs(e.x), e.y);
-      if (uFace.x < .1) col = mix(col, uCoat > 1 ? vec3(.33, .26, .25) : uIris, line(min(max(abs(length(t - vec2(2., -2.8)) - 2.) - .42, e.y + 2.7), 9.)));
     }
+#endif
     float hiss = uMood.y;
     if (hiss > .05 && lips(q, e)) { // wide open, with four teeth
       vec2 m = e + vec2(0., .6 + hiss), size = vec2(5.6, 5. * hiss + .4);
@@ -385,103 +377,62 @@
     }
     return col;
   }
-
-  float shadow(vec2 v) {
-    float s = uView.w, c = sqrt(1. - s * s);
-    vec3 g = vec3(v, -v.y / s * c); // the point of the ground plane under this pixel
-    if (abs(g.z) > 110.) return 0.;
-    float res = 1., t = 1.5;
-    for (int i = 0; i < 18; i++) {
-      float d = map(g + uLight * t);
-      res = min(res, .5 + d / (5. + t * .42));
-      if (res <= 0. || t > 90.) break;
-      t += clamp(d, 2.5, 14.);
-    }
-    res = clamp(res, 0., 1.);
-    return 1. - res * res * (3. - 2. * res);
-  }
-
   void main() {
-    vec2 v = uView.xy + gl_FragCoord.xy * uView.z;
-    if (any(lessThan(v, uBox.xy)) || any(greaterThan(v, uBox.zw))) { // nothing here but perhaps its shadow
-      outColor = vec4(uFur, 0.);
-      outGeo = vec4(0., 0., 1., v.y < 44. && v.y > -46. ? shadow(v) : 0.);
-      return;
-    }
-    // Spikes are steeper than a distance may be, so the ray goes in smaller steps past them.
-    float z = NEAR, best = 1e3, bestZ = 0., pace = uMood.x > .02 ? .5 : uFluff > 0. ? .7 : .82;
-    bool hit = false;
-    for (int i = 0; i < 96; i++) {
-      float d = map(vec3(v, z));
-      if (d < best) { best = d; bestZ = z; }
-      if (d < .03) { hit = true; break; }
-      z -= d * pace;
-      if (z < FAR) break;
-    }
-    if (!hit && best < 9.) { // sharpen the closest approach
-      float w = best * .6;
-      for (int i = 0; i < 5; i++) {
-        float a = map(vec3(v, bestZ + w)), b = map(vec3(v, bestZ - w));
-        if (a < best) { best = a; bestZ += w; } else if (b < best) { best = b; bestZ -= w; }
-        w *= .5;
-      }
-    }
-    vec3 col = uFur;
-    if (hit) {
-      best = 0.;
-      vec3 p = vec3(v, z);
-      vec3 q = uHeadInv * (p - uHead);
-      // A trace of light from above keeps the black from looking like a hole.
-      vec2 h = vec2(.6, -.6);
-      vec3 n = normalize(h.xyy * map(p + h.xyy) + h.yyx * map(p + h.yyx) + h.yxy * map(p + h.yxy) + h.xxx * map(p + h.xxx));
-      col += uSheen * pow(clamp(dot(n, normalize(vec3(-.45, .8, .35))), 0., 1.), 2.2);
-      if (uCoat == 1) col = tabby(p, q, part(p)); else if (uCoat > 1) col = markings(p, q, part(p));
-      if (uInner.a > 0. && part(p) == 1.) col = mix(col, uInner.rgb, uInner.a * max(line(inner(q, uEarL)), line(inner(q, uEarR))));
-      if (q.z > 0. && (skull(q) < 2.4 + max(0., uMelt.z - 10.) * .6 + uPuff.z * .7 || uSnout.z > .5 && snout(q) < 4.5 * uBead.x)) col = face(q, col);
-    }
-    float dep = clamp((z - FAR) / (NEAR - FAR), 0., 1.) * 255.;
-    float sh = hit ? part(vec3(v, z)) / 255. : best > .5 ? shadow(v) : 1.; // the fourth channel holds the part inside the cat
-    outColor = vec4(col, hit ? 1. : clamp(1. - best / uView.z, 0., 1.));
-    outGeo = vec4(floor(dep) / 255., fract(dep), min(best / 12., 1.), sh);
+    uvec2 g = texelFetch(uGeo, ivec2(gl_FragCoord.xy), 0).rg;
+    outColor = vec4(uFur, 0.);
+    if (unpackHalf2x16(g.g).x > 0.) return;
+    vec3 p = vec3(uView.xy + gl_FragCoord.xy * uView.z, uintBitsToFloat(g.r)), q = uHeadInv * (p - uHead);
+    float id = part(p, q);
+    vec3 col = coat(p, q, id);
+    bool front = skull(q) < 2.4 + max(0., uMelt.z - 10.) * .6;
+#if DOG
+    front = front || snout(q) < 4.5 * uBead.x;
+#endif
+    if (q.z > 0. && front) col = face(q, col);
+    outColor = vec4(col, id / 255.);
   }`;
 
-  // Pass 2: shadow, sticker border, fur, and thin lines where one body part overlaps another.
+  // Pass 3: shadow, sticker border, fur, and thin lines where one body part overlaps another.
   const COMPOSE = `#version 300 es
-  precision highp float;
-  uniform sampler2D uColor, uGeo;
+  precision highp float; precision highp int; precision highp usampler2D;
+  uniform sampler2D uColor;
+  uniform usampler2D uGeo;
+  uniform ivec2 uSize;     // of the picture, which is only a corner of these
   uniform float uPx;       // units per pixel
   uniform vec3 uBorder, uRim;
   uniform float uBorderWidth, uShadow;
   uniform vec3 uMouth;     // where a dog's mouth is, in pixels, and how far around it no line may run across
   uniform vec4 uLine;      // a contour for light coats, which would drown in the white edge
   out vec4 frag;
-  float depthOf(vec4 g) { return (g.r * 255. + g.g) / 255. * 192.; }
+  float miss(uvec2 g) { return unpackHalf2x16(g.g).x; } // 0: the cat is here, otherwise how far off it is
+  float id(ivec2 v) { return floor(texelFetch(uColor, v, 0).a * 255. + .5); }
   void main() {
-    ivec2 at = ivec2(gl_FragCoord.xy), top = textureSize(uGeo, 0) - 1;
-    vec4 c = texelFetch(uColor, at, 0), g = texelFetch(uGeo, at, 0);
-    float m = g.b * 12.;
-    vec4 o = vec4(0., 0., 0., g.a * uShadow); // premultiplied from here on
+    ivec2 at = ivec2(gl_FragCoord.xy), top = uSize - 1;
+    uvec2 g = texelFetch(uGeo, at, 0).rg;
+    vec2 far = unpackHalf2x16(g.g); float m = min(far.x, 12.);
+    vec4 c = vec4(texelFetch(uColor, at, 0).rgb, m > 0. ? clamp(1. - m / uPx, 0., 1.) : 1.);
+    vec4 o = vec4(0., 0., 0., (m > 0. ? far.y : 1.) * uShadow); // premultiplied from here on
     float border = clamp(.5 - (m - uBorderWidth) / uPx, 0., 1.);
     o = mix(o, vec4(uBorder, 1.), border);
     if (uLine.a > 0.) o = mix(o, vec4(uLine.rgb, 1.), clamp(.5 - (m - uLine.a) / uPx, 0., 1.));
     vec3 fur = c.rgb;
-    if (c.a > .99) {
+    if (m <= 0.) {
       // Where one part ends in front of another, draw a hairline that thins out as the two melt together.
-      float here = depthOf(g), id = floor(g.a * 255. + .5), rim = 0., inside = 0.;
+      float here = uintBitsToFloat(g.r), me = id(at), rim = 0., inside = 0.;
       for (int i = 0; i < 16; i++) {
         float a = float(i) * .3927;
         vec2 dir = vec2(cos(a), sin(a)) / uPx;
-        inside += step(texelFetch(uGeo, clamp(at + ivec2(round(dir * 4.)), ivec2(0), top), 0).b, 0.);
-        vec4 f = texelFetch(uGeo, clamp(at + ivec2(round(dir * 2.2)), ivec2(0), top), 0);
-        if (f.b > 0.) continue;
-        bool other = floor(f.a * 255. + .5) != id;
-        float gap = here - depthOf(f);
+        inside += step(miss(texelFetch(uGeo, clamp(at + ivec2(round(dir * 4.)), ivec2(0), top), 0).rg), 0.);
+        ivec2 by = clamp(at + ivec2(round(dir * 2.2)), ivec2(0), top); uvec2 f = texelFetch(uGeo, by, 0).rg;
+        if (miss(f) > 0.) continue;
+        bool other = id(by) != me;
+        float gap = here - uintBitsToFloat(f.r);
         float w = 1.05 * (other ? smoothstep(2.2, 7., gap) : smoothstep(7., 13., gap));
         for (int j = 1; j <= 5; j++) {
           float d = float(j) * .22;
           if (d > w) break;
-          vec4 n = texelFetch(uGeo, clamp(at + ivec2(round(dir * d)), ivec2(0), top), 0);
-          if (n.b <= 0. && here - depthOf(n) > max(1.6, gap * .5)) { rim = 1.; break; }
+          uvec2 n = texelFetch(uGeo, clamp(at + ivec2(round(dir * d)), ivec2(0), top), 0).rg;
+          if (miss(n) <= 0. && here - uintBitsToFloat(n.r) > max(1.6, gap * .5)) { rim = 1.; break; }
         }
       }
       if (uMouth.z > 0.) rim *= smoothstep(.75, 1.1, length(gl_FragCoord.xy - uMouth.xy) / uMouth.z);
@@ -491,7 +442,7 @@
       float around = 0.;
       for (int i = 0; i < 16; i++) {
         float a = float(i) * .3927;
-        around += step(texelFetch(uGeo, clamp(at + ivec2(round(vec2(cos(a), sin(a)) * 3.4 / uPx)), ivec2(0), top), 0).b, 0.);
+        around += step(miss(texelFetch(uGeo, clamp(at + ivec2(round(vec2(cos(a), sin(a)) * 3.4 / uPx)), ivec2(0), top), 0).rg), 0.);
       }
       if (around > 13.5) c.a = 1.;
     }
@@ -500,142 +451,231 @@
   }`;
 
   const hex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16) / 255);
+  const coatOf = (q) => (typeof q === 'string' ? window.CatLooks.coat(q) : q); // see looks.js
 
-  function createRenderer(canvas, who) {
-    const coatOf = (q) => (typeof q === 'string' ? window.CatLooks.coat(q) : q); // see looks.js
-    let C = coatOf(who);
-    const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false });
-    if (!gl) throw new Error('WebGL2 is not available');
-
-    function program(frag) {
-      const p = gl.createProgram();
-      for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, frag]]) {
-        const s = gl.createShader(type);
-        gl.shaderSource(s, src);
-        gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-        gl.attachShader(p, s);
-      }
-      gl.linkProgram(p);
-      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-      const at = {};
-      return { p, u: (n) => (n in at ? at[n] : (at[n] = gl.getUniformLocation(p, n))) };
-    }
-    const march = program(MARCH);
-    const compose = program(COMPOSE);
-    const vao = gl.createVertexArray();
-    const fbo = gl.createFramebuffer();
-    const tex = [gl.createTexture(), gl.createTexture()];
-    const flat = gl.createTexture(); // composed picture before it is averaged down
-    const flatFbo = gl.createFramebuffer();
-    let width = 0;
-    let height = 0;
-
-    let ss = 0;
-
-    function resize(w, h, k) {
-      if (w === width && h === height && k === ss) return;
-      if (w !== width || h !== height) { canvas.width = w; canvas.height = h; }
-      width = w;
-      height = h;
-      ss = k;
-      const attach = (t, slot) => {
-        gl.bindTexture(gl.TEXTURE_2D, t);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w * k, h * k, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + slot, gl.TEXTURE_2D, t, 0);
-      };
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-      tex.forEach(attach);
-      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, flatFbo);
-      attach(flat, 0);
-    }
-
-    // shape: result of CatPose.solve. ppu: device pixels per unit. fx, fy: sub-pixel shift.
-    // samples: 2 draws at double size and averages, 1 is for slow graphics chips.
-    function render(shape, ppu, fx, fy, samples = 2, ground = 1) {
-      resize(Math.ceil((VIEW.left + VIEW.right) * ppu), Math.ceil((VIEW.up + VIEW.down) * ppu), samples);
-      gl.bindVertexArray(vao);
-      gl.viewport(0, 0, width * ss, height * ss);
-      gl.disable(gl.BLEND);
-
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-      gl.useProgram(march.p);
-      const box = [1e3, 1e3, -1e3, -1e3], grow = (x, y, r) => { box[0] = Math.min(box[0], x - r); box[1] = Math.min(box[1], y - r); box[2] = Math.max(box[2], x + r); box[3] = Math.max(box[3], y + r); };
-      for (const q of [shape.a, shape.b]) for (let i = 0; i < q.length; i += 4) grow(q[i], q[i + 1], q[i + 3] + 10);
-      grow(shape.head[0], shape.head[1], 40);
-      for (const e of [shape.earL, shape.earR]) { const t = shape.onHead(e); grow(t[0], t[1], 14); }
-      gl.uniform4fv(march.u('uBox'), box);
-      gl.uniform4fv(march.u('uA'), shape.a);
-      gl.uniform4fv(march.u('uB'), shape.b);
-      gl.uniform3fv(march.u('uHead'), shape.head);
-      gl.uniform3fv(march.u('uSkull'), shape.skull);
-      gl.uniformMatrix3fv(march.u('uHeadInv'), false, shape.headInv);
-      gl.uniform3fv(march.u('uEarRoot'), shape.ear);
-      gl.uniform3fv(march.u('uEarL'), shape.earL);
-      gl.uniform3fv(march.u('uEarR'), shape.earR);
-      gl.uniform4fv(march.u('uEye'), shape.eye);
-      gl.uniform4fv(march.u('uFace'), shape.face);
-      gl.uniform4fv(march.u('uMood'), shape.mood);
-      gl.uniform3fv(march.u('uMelt'), shape.melt);
-      gl.uniform3fv(march.u('uLight'), shape.light);
-      // The canvas is anchored at its top, so measure the bottom edge from there.
-      gl.uniform4f(march.u('uView'), -VIEW.left - (fx || 0) / ppu, VIEW.up - height / ppu + (fy || 0) / ppu, 1 / ppu / ss, shape.sinE);
-      gl.uniform3fv(march.u('uFur'), hex(C.fur));
-      gl.uniform1i(march.u('uCoat'), C.kind || 0);
-      gl.uniform1i(march.u('uTabby'), C.kind === 1 ? 7 : C.nose ? 32 : 0);
-      gl.uniform3fv(march.u('uThird'), hex(C.third || C.fur));
-      gl.uniform3fv(march.u('uNose'), hex(C.nose || '#1f1613'));
-      gl.uniform3fv(march.u('uIris2'), hex(C.eye2 || C.eye));
-      gl.uniform4fv(march.u('uSnout'), shape.snout);
-      gl.uniform2fv(march.u('uEyeAt'), shape.eyeAt);
-      gl.uniform1f(march.u('uTongue'), Math.max(shape.tongue, shape.eye[0] > 0.3 && shape.face[0] < 0.05 && shape.mood[1] < 0.05 && shape.mood[2] < 0.1 ? C.tongue || 0 : 0));
-      gl.uniform1f(march.u('uPupil'), C.pupil || 1.75);
-      gl.uniform1f(march.u('uFluff'), C.fluff || 0);
-      gl.uniform3fv(march.u('uEarFlat'), shape.earFlat); gl.uniform1f(march.u('uRump'), shape.rump); gl.uniform4fv(march.u('uPuff'), shape.puff); gl.uniform4fv(march.u('uEyeForm'), C.eyes || [1, 0, 0, 0]); gl.uniform2fv(march.u('uNoseSize'), C.noseSize || [1, 1]);
-      gl.uniform4fv(march.u('uInner'), [...hex(C.inner || C.fur), C.inner ? 1 : 0]);
-      gl.uniform4fv(march.u('uBlush'), [...hex(C.blush || C.fur), C.blush ? C.blushed || 0.5 : 0]);
-      gl.uniform3fv(march.u('uBead'), [C.bead || 1, C.smile === undefined ? 1 : C.smile, C.noseAt || -0.3]);
-      gl.uniform3fv(march.u('uEyeKind'), C.look || [0, 0.74, 1]);
-      gl.uniform3fv(march.u('uWhite'), hex(C.white || '#ffffff'));
-      gl.uniform3fv(march.u('uStripe'), hex(C.stripe || C.fur));
-      gl.uniform3fv(march.u('uPale'), hex(C.pale || C.fur));
-      for (const [n, v] of [['uFwd', shape.fwd], ['uSide', shape.side], ['uUp', shape.up]]) gl.uniform3fv(march.u(n), v);
-      gl.uniform4fv(march.u('uEarShape'), shape.earShape);
-      gl.uniform4fv(march.u('uCheek'), shape.cheek);
-      gl.uniform3f(march.u('uSheen'), 0, 0, 0);
-      gl.uniform3fv(march.u('uIris'), hex(C.eye));
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-      gl.bindFramebuffer(gl.FRAMEBUFFER, flatFbo);
-      gl.useProgram(compose.p);
-      tex.forEach((t, i) => {
-        gl.activeTexture(gl.TEXTURE0 + i);
-        gl.bindTexture(gl.TEXTURE_2D, t);
-      });
-      gl.uniform1i(compose.u('uColor'), 0);
-      gl.uniform1i(compose.u('uGeo'), 1);
-      gl.uniform1f(compose.u('uPx'), 1 / ppu / ss);
-      gl.uniform3f(compose.u('uMouth'), ((VIEW.left + shape.mouthAt[0]) * ppu + (fx || 0)) * ss, (height - (VIEW.up - shape.mouthAt[1]) * ppu - (fy || 0)) * ss, shape.snout[2] > 0.5 ? 8.5 * ppu * ss : 0);
-      gl.uniform3fv(compose.u('uBorder'), hex(C.edge));
-      gl.uniform3fv(compose.u('uRim'), hex(C.rim));
-      const seam = C.line ? C.seam || 1.05 : 0;
-      gl.uniform4fv(compose.u('uLine'), [...hex(C.line || '#000000'), seam]);
-      gl.uniform1f(compose.u('uBorderWidth'), 2.8 + seam);
-      gl.uniform1f(compose.u('uShadow'), 0.17 * ground);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.activeTexture(gl.TEXTURE0);
-
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, flatFbo);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
-      gl.blitFramebuffer(0, 0, width * ss, height * ss, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
-    }
-
-    // Is there a real graphics chip behind this?
+  // --- The one canvas with a graphics chip behind it.
+  const QUIET = 20000; // ms: a chip that has failed is left alone for so long
+  const studio = { canvas: null, gl: null, soft: false, off: false, falls: [], waits: 0, cost: 0, width: 0, height: 0, ss: 0, sets: new Map() };
+  function open() {
+    const s = studio;
+    if (s.off || s.gl) return;
+    const canvas = s.canvas = document.createElement('canvas');
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); fall(); });
+    canvas.addEventListener('webglcontextrestored', () => { if (s.canvas === canvas) setTimeout(begin, 300); });
+    let gl = null;
+    try { gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'low-power' }); } catch { /* none */ }
+    if (!gl) { s.canvas = null; s.off = true; return; }
+    s.gl = gl;
+    begin();
+  }
+  function begin() {
+    const s = studio, { gl } = s;
+    if (!gl || gl.isContextLost()) return;
     const about = gl.getExtension('WEBGL_debug_renderer_info'), chip = about ? String(gl.getParameter(about.UNMASKED_RENDERER_WEBGL)) : '';
-    return { canvas, gl, render, soft: /swiftshader|llvmpipe|basic render|software/i.test(chip), coat(q) { C = coatOf(q); } };
+    s.chip = chip; s.soft = /swiftshader|llvmpipe|basic render|software/i.test(chip); // no real graphics chip behind this
+    s.aside = gl.getExtension('KHR_parallel_shader_compile'); s.timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+    s.sets = new Map(); s.programs = new Map(); s.skins = new Map(); s.asked = []; s.width = s.height = s.ss = 0; s.cost = 0;
+    s.vao = gl.createVertexArray(); s.vert = shader(gl.VERTEX_SHADER, VERT);
+    s.geo = target(); s.color = target(); s.flat = target();
+    s.up = true;
+  }
+  // The graphics were taken away: by a driver that has crashed, or because something kept it busy for too long. It may come
+  // back. After the third time in ten minutes the plain drawing stays, before the whole screen suffers.
+  function fall() {
+    const s = studio, now = performance.now();
+    s.up = false;
+    s.falls = s.falls.filter((t) => now - t < 600000).concat(now);
+    if (s.falls.length >= 3) { s.off = true; s.gl = s.canvas = null; return; }
+    setTimeout(() => { if (!s.up && s.gl && s.gl.isContextLost()) { s.gl = s.canvas = null; open(); } }, QUIET);
+  }
+  function shader(type, src) { const { gl } = studio, q = gl.createShader(type); gl.shaderSource(q, src); gl.compileShader(q); return q; }
+  function target() { const { gl } = studio; return { tex: gl.createTexture(), fbo: gl.createFramebuffer() }; }
+  // Compiled in the background where the browser can do that: asked for here, looked at again with every picture.
+  function program(key, src) {
+    const { gl, programs, aside } = studio;
+    let q = programs.get(key);
+    if (!q) {
+      const p = gl.createProgram(), f = shader(gl.FRAGMENT_SHADER, src), at = {};
+      gl.attachShader(p, studio.vert); gl.attachShader(p, f); gl.linkProgram(p);
+      programs.set(key, q = { p, f, ready: false, bad: false, since: performance.now(), u: (n) => (n in at ? at[n] : (at[n] = gl.getUniformLocation(p, n))) });
+      if (aside) return q;
+    }
+    return finish(q, key);
+  }
+  function finish(q, key) { // has it been compiled by now?
+    const { gl, aside } = studio;
+    if (!q.ready && !q.bad && (!aside || gl.getProgramParameter(q.p, aside.COMPLETION_STATUS_KHR))) {
+      if (gl.getProgramParameter(q.p, gl.LINK_STATUS)) q.ready = true;
+      else if (!gl.isContextLost()) { q.bad = true; console.error(key, gl.getShaderInfoLog(q.f) || gl.getProgramInfoLog(q.p)); }
+    }
+    return q;
+  }
+  // The three programs for this animal, or null while one of them is missing. hair: wanted, but it goes without.
+  function setOf(C, shape, hair) {
+    const dog = +(shape.snout[2] > 0.5), hang = +(shape.earShape[3] > 1.2), cheek = +(shape.cheek[2] >= 1), kind = `${dog}${cheek}${hang}`, coat = C.skin ? 9 : C.kind === 1 || C.kind === 4 || C.kind === 5 && dog ? C.kind : 0;
+    const def = (more) => `#version 300 es\n#define DOG ${dog}\n#define CHEEK ${cheek}\n#define HANG ${hang}\n${more}${BODY}`;
+    const march = (h) => program(`march${kind}${h}`, def(`#define HAIR ${h}\n`) + MARCH);
+    let m = march(0); const p = program(`paint${kind}${coat}`, def(`#define COAT ${coat}\n`) + PAINT), c = program('compose', COMPOSE);
+    if (!m.ready || !p.ready || !c.ready) return m.bad || p.bad || c.bad ? false : null;
+    if (hair) { const h = march(1); if (h.ready) m = h; }
+    return { march: m, paint: p, compose: c };
+  }
+  function room(w, h, ss) { // the picture is a corner of these; they only ever grow, in large steps
+    const s = studio, { gl } = s;
+    if (w <= s.width && h <= s.height && ss === s.ss) return;
+    s.width = Math.max(s.width, Math.ceil(w / 64) * 64); s.height = Math.max(s.height, Math.ceil(h / 64) * 64); s.ss = ss;
+    s.canvas.width = s.width; s.canvas.height = s.height;
+    for (const [q, kind, form, type] of [[s.geo, gl.RG32UI, gl.RG_INTEGER, gl.UNSIGNED_INT], [s.color, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE], [s.flat, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE]]) {
+      gl.bindTexture(gl.TEXTURE_2D, q.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, kind, s.width * ss, s.height * ss, 0, form, type, null);
+      for (const n of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, n, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, q.fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, q.tex, 0);
+    }
+  }
+  function skinOf(id) { // painted coats, see skins.js
+    const { gl, skins } = studio;
+    if (!skins.has(id)) {
+      const t = gl.createTexture(), { SIZE } = window.CatSkins, levels = 7;
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, gl.RGBA8, SIZE, SIZE, 4);
+      window.CatSkins.get(id).forEach((c, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, SIZE, SIZE, 1, gl.RGBA, gl.UNSIGNED_BYTE, c));
+      gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v);
+      skins.set(id, t);
+    }
+    return skins.get(id);
+  }
+  // How long the chip works on one picture of a cat, ms: asked for now and then, the answer comes some pictures later.
+  function clocked(points, draw) {
+    const s = studio, { gl, timer, asked } = s;
+    while (asked.length && gl.getQueryParameter(asked[0].q, gl.QUERY_RESULT_AVAILABLE)) {
+      const { q, points: n } = asked.shift(), ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
+      if (!gl.getParameter(timer.GPU_DISJOINT_EXT) && ms > 0 && ms < 4000) { const each = ms / n; s.cost += (each - s.cost) * (s.cost ? 0.2 : 1); }
+      gl.deleteQuery(q);
+    }
+    const q = timer && asked.length < 3 && s.waits++ % 5 === 0 ? gl.createQuery() : null;
+    if (q) gl.beginQuery(timer.TIME_ELAPSED_EXT, q);
+    draw();
+    if (q) { gl.endQuery(timer.TIME_ELAPSED_EXT); asked.push({ q, points }); }
+  }
+
+  // shape: result of CatPose.solve. ppu: device pixels per unit. fx, fy: sub-pixel shift. Leaves the picture in the lower
+  // left corner of the canvas; false: not now.
+  function shoot(C, shape, ppu, fx, fy, ss, ground, width, height) {
+    const s = studio;
+    if (!s.up || s.off) return false;
+    const { gl } = s, set = setOf(C, shape, shape.mood[0] > 0.02);
+    if (!set) return false;
+    room(width, height, ss);
+    const w = width * ss, h = height * ss, view = [-VIEW.left - fx / ppu, VIEW.up - height / ppu + fy / ppu, 1 / ppu / ss, shape.sinE];
+    const box = [1e3, 1e3, -1e3, -1e3], grow = (x, y, r) => { box[0] = Math.min(box[0], x - r); box[1] = Math.min(box[1], y - r); box[2] = Math.max(box[2], x + r); box[3] = Math.max(box[3], y + r); };
+    for (const q of [shape.a, shape.b]) for (let i = 0; i < q.length; i += 4) grow(q[i], q[i + 1], q[i + 3] + 10);
+    grow(shape.head[0], shape.head[1], 40);
+    for (const e of [shape.earL, shape.earR]) { const t = shape.onHead(e); grow(t[0], t[1], 14); }
+    const skin = C.skin ? skinOf(C.skin) : null;
+    const use = (q, to) => { gl.useProgram(q.p); gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo); return (kind, name, v) => { const at = q.u(name); if (at) kind === 'm3' ? gl.uniformMatrix3fv(at, false, v) : kind === 'i' ? gl.uniform1i(at, v) : kind === 'f' ? gl.uniform1f(at, v) : gl[`uniform${kind}fv`](at, v); }; };
+    const body = (set2) => {
+      for (const [k, n, v] of [[4, 'uA', shape.a], [4, 'uB', shape.b], [3, 'uHead', shape.head], [3, 'uSkull', shape.skull], ['m3', 'uHeadInv', shape.headInv], [3, 'uEarRoot', shape.ear], [3, 'uEarL', shape.earL], [3, 'uEarR', shape.earR], [4, 'uMood', shape.mood], [3, 'uMelt', shape.melt],
+        [4, 'uView', view], [4, 'uEarShape', shape.earShape], [4, 'uSnout', shape.snout], [4, 'uCheek', shape.cheek], [3, 'uBead', [C.bead || 1, C.smile === undefined ? 1 : C.smile, 0]], [3, 'uFwd', shape.fwd], [3, 'uSide', shape.side], [3, 'uUp', shape.up]]) set2(k, n, v);
+    };
+    clocked(w * h, () => {
+      gl.bindVertexArray(s.vao); gl.disable(gl.BLEND); gl.viewport(0, 0, w, h);
+      let put = use(set.march, s.geo);
+      body(put); put(4, 'uBox', box); put(3, 'uLight', shape.light); put('f', 'uRump', shape.rump);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      put = use(set.paint, s.color);
+      body(put);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, s.geo.tex); put('i', 'uGeo', 0);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, skin); gl.activeTexture(gl.TEXTURE0); put('i', 'uSkin', 2);
+      put('f', 'uSkinned', Math.max(0, Math.log2(4 / ppu / ss))); // about four of its points to a unit
+      put(4, 'uEye', shape.eye); put(4, 'uFace', shape.face); put(2, 'uEyeAt', shape.eyeAt); put(3, 'uEarFlat', shape.earFlat); put(3, 'uEyeKind', C.look || [0, 0.74, 1]);
+      put('f', 'uTongue', Math.max(shape.tongue, shape.eye[0] > 0.3 && shape.face[0] < 0.05 && shape.mood[1] < 0.05 && shape.mood[2] < 0.1 ? C.tongue || 0 : 0));
+      for (const [n, v] of [['uFur', C.fur], ['uIris', C.eye], ['uIris2', C.eye2 || C.eye], ['uStripe', C.stripe || C.fur], ['uPale', C.pale || C.fur], ['uWhite', C.white || '#ffffff'], ['uNose', C.nose || '#1f1613']]) put(3, n, hex(v));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      put = use(set.compose, s.flat);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, s.color.tex); gl.activeTexture(gl.TEXTURE0);
+      put('i', 'uGeo', 0); put('i', 'uColor', 1); gl.uniform2i(set.compose.u('uSize'), w, h);
+      put('f', 'uPx', 1 / ppu / ss);
+      put(3, 'uMouth', [((VIEW.left + shape.mouthAt[0]) * ppu + fx) * ss, (height - (VIEW.up - shape.mouthAt[1]) * ppu - fy) * ss, shape.snout[2] > 0.5 ? 8.5 * ppu * ss : 0]);
+      const seam = C.line ? C.seam || 1.05 : 0;
+      put(3, 'uBorder', hex(C.edge)); put(3, 'uRim', hex(C.rim)); put(4, 'uLine', [...hex(C.line || '#000000'), seam]); put('f', 'uBorderWidth', 2.8 + seam); put('f', 'uShadow', 0.17 * ground);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.flat.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      gl.blitFramebuffer(0, 0, w, h, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    });
+    return !gl.isContextLost();
+  }
+
+  // --- The same animal in plain shapes: each part a stroke, one behind the other.
+  const poly = (g, p) => { g.beginPath(); p.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); };
+  function cone(path, x0, y0, r0, x1, y1, r1) { // two circles and the straight sides that touch both
+    const d = Math.hypot(x1 - x0, y1 - y0), turn = Math.atan2(y1 - y0, x1 - x0);
+    if (d <= Math.abs(r0 - r1) + 0.01) { const big = r0 > r1; path.moveTo((big ? x0 : x1) + Math.max(r0, r1), big ? y0 : y1); path.arc(big ? x0 : x1, big ? y0 : y1, Math.max(r0, r1), 0, 2 * Math.PI); path.closePath(); return; }
+    const a = Math.acos((r0 - r1) / d);
+    path.moveTo(x0 + Math.cos(turn + a) * r0, y0 + Math.sin(turn + a) * r0);
+    path.arc(x0, y0, r0, turn + a, turn - a + 2 * Math.PI); path.arc(x1, y1, r1, turn - a, turn + a); path.closePath();
+  }
+  function plain(g, C, shape, ppu, fx, fy, ground) {
+    const { a, b, skull } = shape, top = (v) => [v[0], -v[1]], [hx, hy, hz] = shape.head, parts = [];
+    const add = (from, to, col, z) => { const p = new Path2D(); for (let i = from; i < to; i++) cone(p, a[i * 4], -a[i * 4 + 1], a[i * 4 + 3], b[i * 4], -b[i * 4 + 1], b[i * 4 + 3]); parts.push({ p, col, z: z === undefined ? (a[from * 4 + 2] + b[(to - 1) * 4 + 2]) / 2 : z }); };
+    const dark = C.kind === 4 ? C.stripe : null, pale = C.plain || C.pale, feet = dark || pale || C.fur;
+    add(14, 22, dark || C.fur); for (let i = 2; i < 14; i += 3) { add(i, i + 3, C.fur); add(i + 1, i + 3, feet, parts[parts.length - 1].z + 0.01); }
+    add(0, 2, C.fur, 0); parts[parts.length - 1].p.addPath((() => { const p = new Path2D(); cone(p, a[88], -a[89], a[91], b[88], -b[89], b[91]); return p; })());
+    // The skull is an ellipsoid: what of it can be seen is an ellipse.
+    const ax = [0, 1, 2].map((i) => { const v = [0, 0, 0]; v[i] = skull[i]; const p = shape.onHead(v); return [p[0] - hx, -(p[1] - hy)]; });
+    const xx = ax.reduce((n, v) => n + v[0] * v[0], 0), yy = ax.reduce((n, v) => n + v[1] * v[1], 0), xy = ax.reduce((n, v) => n + v[0] * v[1], 0);
+    const mid = (xx + yy) / 2, dif = Math.hypot((xx - yy) / 2, xy), r1 = Math.sqrt(mid + dif), r2 = Math.sqrt(Math.max(mid - dif, 1)), turn = Math.atan2(2 * xy, xx - yy) / 2;
+    const head = new Path2D(), ears = new Path2D();
+    head.ellipse(hx, -hy, r1, r2, turn, 0, 2 * Math.PI); head.closePath();
+    for (const tip of [shape.earL, shape.earR]) { const s = Math.sign(tip[0]), r = top(shape.onHead([s * shape.ear[0], shape.ear[1], shape.ear[2]])), t = top(shape.onHead(tip)); cone(ears, r[0], r[1], shape.earShape[0] * 0.8, t[0], t[1], shape.earShape[1]); }
+    const sn = shape.snout, muzzle = new Path2D();
+    if (sn[2] > 0.5) { const p = top(shape.onHead([0, sn[0], sn[1] * 0.45])), t = top(shape.onHead([0, sn[0], sn[1]])); cone(muzzle, p[0], p[1], sn[2] * 1.15, t[0], t[1], sn[2]); }
+    parts.push({ p: ears, col: dark || C.fur, z: hz + 11 }, { p: head, col: C.fur, z: hz + 12 }); if (sn[2] > 0.5) parts.push({ p: muzzle, col: pale || C.fur, z: shape.onHead([0, 0, 1])[2] >= hz ? hz + 13 : hz + 10 });
+    parts.sort((p, q) => p.z - q.z);
+    g.save(); g.translate(VIEW.left * ppu + fx, VIEW.up * ppu + fy); g.scale(ppu, ppu); g.lineJoin = g.lineCap = 'round';
+    if (ground) { g.fillStyle = `rgba(0,0,0,${0.13 * ground})`; g.beginPath(); g.ellipse(6, 2, 40, 11, 0, 0, 2 * Math.PI); g.fill(); }
+    const seam = C.line ? 1 : 0;
+    g.strokeStyle = C.edge; g.lineWidth = 2 * (2.8 + seam); for (const { p } of parts) g.stroke(p);
+    if (seam) { g.strokeStyle = C.line; g.lineWidth = 2 * seam; for (const { p } of parts) g.stroke(p); }
+    for (const { p, col } of parts) { g.fillStyle = col; g.fill(p); }
+    if (dark) { const c = shape.onHead([0, -skull[1] * 0.28, skull[2] * 0.96]), to = c[2] - hz; if (to > 3) { g.save(); g.clip(head); g.fillStyle = dark; g.beginPath(); g.ellipse(c[0], -c[1], 11.5 * Math.max(0.45, to / skull[2]), 11.5, 0, 0, 2 * Math.PI); g.fill(); g.restore(); } }
+    // The eyes, where they can be seen.
+    const ring = C.look && C.look[0] > 2.5, size = 4.4 * (C.look ? C.look[2] : 1), pen = C.look ? C.look[1] : 0.74, [open, lx, ly, mode] = shape.eye;
+    for (const s of [-1, 1]) {
+      const az = shape.eyeAt[0] * s + lx, el = shape.eyeAt[1] + ly, n = [Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)], c = shape.onHead(n.map((v, i) => v * skull[i])), f = shape.onHead(n), out = [f[0] - hx, f[2] - hz];
+      if (out[1] < 0.12) continue;
+      const wide = Math.max(0.2, Math.sqrt(Math.max(0, 1 - out[0] * out[0]))), iris = s < 0 ? C.eye2 || C.eye : C.eye;
+      g.save(); g.translate(c[0], -c[1]); g.scale(wide, 1); g.lineWidth = 2 * pen;
+      if (mode > 1.5) { g.strokeStyle = iris; g.beginPath(); g.moveTo(-3.4, -3.4); g.lineTo(3.4, 3.4); g.moveTo(3.4, -3.4); g.lineTo(-3.4, 3.4); g.stroke(); }
+      else if (mode > 0.5 || open < 0.2) { g.strokeStyle = iris; g.beginPath(); g.arc(0, mode > 0.5 ? 3 : -3, 4.4, mode > 0.5 ? 3.6 : 0.5, mode > 0.5 ? 5.8 : 2.64); g.stroke(); }
+      else { if (ring) { g.fillStyle = '#0b0a0b'; g.beginPath(); g.ellipse(0, 0, size + pen, (size + pen) * open, 0, 0, 2 * Math.PI); g.fill(); } g.strokeStyle = ring ? C.white : iris; g.beginPath(); g.ellipse(0, 0, size, size * open, 0, 0, 2 * Math.PI); g.stroke(); }
+      g.restore();
+    }
+    if (sn[2] > 0.5 && shape.onHead([0, 0, 1])[2] > hz - 0.3) { const p = top(shape.onHead([0, sn[0] + sn[2] * 0.5, sn[1] + sn[2] * 0.84])); g.fillStyle = C.nose || '#1f1613'; g.beginPath(); g.ellipse(p[0], p[1], 3.7, 2.8, 0, 0, 2 * Math.PI); g.fill(); }
+    if (shape.face[0] > 0.1) { g.fillStyle = '#db5c6b'; g.beginPath(); g.ellipse(shape.mouthAt[0], -shape.mouthAt[1] + shape.face[0], 1.6 + shape.face[0], 3.2 * shape.face[0], 0, 0, 2 * Math.PI); g.fill(); }
+    g.restore();
+  }
+
+  // --- One animal on a canvas of its own.
+  function create(canvas, who) {
+    const g = canvas.getContext('2d');
+    let C = coatOf(who);
+    open();
+    return {
+      canvas, coat(q) { C = coatOf(q); },
+      get soft() { return studio.soft; },
+      // samples: 2 draws at double size and averages, 1 is for slow graphics chips.
+      render(shape, ppu, fx = 0, fy = 0, samples = 2, ground = 1) {
+        const width = Math.ceil((VIEW.left + VIEW.right) * ppu), height = Math.ceil((VIEW.up + VIEW.down) * ppu);
+        if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; } else g.clearRect(0, 0, width, height);
+        if (shoot(C, shape, ppu, fx, fy, samples, ground, width, height)) { g.drawImage(studio.canvas, 0, studio.height - height, width, height, 0, 0, width, height); return true; }
+        plain(g, C, shape, ppu, fx, fy, ground);
+        return false;
+      },
+    };
   }
 
   // Long whiskers, on the canvas above the animal: g in units, y down, the origin under the body; ppu: pixels to a unit.
@@ -652,5 +692,10 @@
     g.restore();
   }
 
-  window.CatRender = { create: createRenderer, VIEW, CAPSULES, whiskers };
+  window.CatRender = {
+    create, VIEW, CAPSULES, whiskers,
+    // settled: what is drawn now is what it will look like. cost: ms the chip needs for a million points, 0: not known; timed: it will be.
+    get settled() { return studio.off || studio.up && [...studio.programs].map(([k, q]) => finish(q, k)).every((q) => q.ready || q.bad); },
+    get plain() { return studio.off || !studio.up; }, get cost() { return studio.cost * 1e6; }, get timed() { return !!studio.timer; }, get chip() { return studio.chip || ''; }, get falls() { return studio.falls.length; }, studio,
+  };
 })();

@@ -1,3 +1,4 @@
+// DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -11,7 +12,7 @@ const LAN = ARGS.includes('--lan') || process.env.HOST === '0.0.0.0';
 const HOST = LAN ? '0.0.0.0' : '127.0.0.1';
 const PORT_ARG = Number(ARGS.find((a) => /^\d+$/.test(a)));
 const PORT = PORT_ARG >= 1 && PORT_ARG <= 65535 ? PORT_ARG : 5270;
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.ogg': 'audio/ogg' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg' };
 const MAX_FRAME = 16 * 1024;
 const MAX_BUF = MAX_FRAME * 2;
 const MAX_MAIL = 8;

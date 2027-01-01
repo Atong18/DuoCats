@@ -6,5 +6,8 @@ node_modules/
 *.log
 *.tmp
 .env
+upgrade_admin.key
+*.admin.key
+.duocats-admin/
 .DS_Store
 Thumbs.db

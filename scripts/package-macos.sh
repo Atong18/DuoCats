@@ -1,4 +1,5 @@
 #!/bin/bash
+# DuoCats, by AT SCIENCE LAB and contributors. MIT License.
 set -euo pipefail
 
 usage() {
@@ -102,8 +103,12 @@ cat > "$CONTENTS/Info.plist" <<EOF
   <string>$VERSION</string>
   <key>CFBundleVersion</key>
   <string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
   <key>LSUIElement</key>
   <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>Copyright (c) 2026-2027 AT SCIENCE LAB / Atong18 and DuoCats contributors. PolyForm Noncommercial License 1.0.0.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>用于和已配对的另一台电脑在同一局域网内直接同步小猫互动。</string>
   <key>NSHighResolutionCapable</key>
