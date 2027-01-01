@@ -23,11 +23,11 @@ async fn go(net: State<'_, Shared>, code: String, far: Option<String>, friend: O
 }
 
 #[tauri::command]
-async fn say(net: State<'_, Shared>, text: String) -> Result<(), ()> {
+async fn say(net: State<'_, Shared>, text: String, peer_id: String) -> Result<(), ()> {
     if let Some(n) = net.lock().await.as_ref() {
-        n.send(text).await;
+        return n.send(text, &peer_id).await;
     }
-    Ok(())
+    Err(())
 }
 
 fn own_folder(base: PathBuf) -> (PathBuf, Option<File>) {
