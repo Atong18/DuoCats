@@ -13,6 +13,19 @@ DuoCats 是一款轻量级开源桌面双人互动小猫应用。两只画风极
 
 ---
 
+## macOS 桌面端（Apple Silicon）
+
+安装 Xcode Command Line Tools 和 Rust stable，在仓库根目录执行以下命令。
+
+```sh
+cargo build --manifest-path app/Cargo.toml --release --locked --features custom-protocol
+bash scripts/package-macos.sh out
+```
+
+如设置了 `CARGO_TARGET_DIR`，将生成的 `duo-cats` 二进制绝对路径作为打包脚本的第二个参数。输出目录需无同名应用和压缩包。也可在 Actions 中手动运行 Desktop packages 构建两个平台。
+
+打开 `out/DuoCats.app`，点击菜单栏小猫进入配对或设置。与 Windows 共用 12 位配对码。Mac 端使用菜单栏恢复显示，不支持 Windows 的右 Alt 快捷键、打字自动避让及沿其他窗口边缘推窗。应用启用了 Tauri 的 macOS 私有 API 以支持透明窗口，仅做本地签名，未经 Apple 公证。
+
 ## 核心版 `v0.1.0` 功能范围
 
 ### 已包含
